@@ -1,0 +1,9 @@
+# generated
+*.xcodeproj/
+SimpleBrowser/Resources/Blocklists/
+build/
+DerivedData/
+tools/blocklist/target/
+*.ipa
+.DS_Store
+SimpleBrowser/Info.plist

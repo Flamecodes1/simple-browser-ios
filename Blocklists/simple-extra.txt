@@ -1,0 +1,33 @@
+[Adblock Plus 2.0]
+! Title: Simple – extra domain-level ad/tracker filters
+! License: MIT (part of the Simple browser)
+! EasyList/EasyPrivacy mostly target ad subdomains (e.g. ad.doubleclick.net).
+! These rules block the bare ad-network/tracker domains when loaded as
+! third-party resources. Top-level navigation is never blocked.
+||doubleclick.net^$third-party
+||googlesyndication.com^$third-party
+||googleadservices.com^$third-party
+||google-analytics.com^$third-party
+||adnxs.com^$third-party
+||adsrvr.org^$third-party
+||amazon-adsystem.com^$third-party
+||criteo.com^$third-party
+||criteo.net^$third-party
+||taboola.com^$third-party
+||outbrain.com^$third-party
+||scorecardresearch.com^$third-party
+||quantserve.com^$third-party
+||moatads.com^$third-party
+||pubmatic.com^$third-party
+||rubiconproject.com^$third-party
+||openx.net^$third-party
+||casalemedia.com^$third-party
+||smartadserver.com^$third-party
+||yieldlab.net^$third-party
+! YouTube: ad tracking/pings served from youtube.com itself (in-player ads: youtube.rs)
+||youtube.com/api/stats/ads
+||youtube.com/pagead/
+||youtube.com/get_midroll_
+||youtube.com/ptracking
+||youtube.com/youtubei/v1/player/ad_break
+||youtube.com/pcs/activeview

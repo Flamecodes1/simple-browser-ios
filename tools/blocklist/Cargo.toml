@@ -1,0 +1,9 @@
+[package]
+name = "blocklist"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+adblock = { version = "0.13.7", features = ["content-blocking"] }
+serde_json = "1"

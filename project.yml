@@ -1,0 +1,96 @@
+name: SimpleBrowser
+options:
+  bundleIdPrefix: app.simple
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+targets:
+  SimpleBrowser:
+    type: application
+    platform: iOS
+    sources:
+      - path: SimpleBrowser
+        excludes:
+          - "Resources/Blocklists"
+          - "Resources/Blocklists/**"
+      - path: SimpleBrowser/Resources/Blocklists
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.simple.browser.ios
+        PRODUCT_NAME: Simple
+        PRODUCT_MODULE_NAME: SimpleBrowser
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: SimpleBrowser/Info.plist
+    info:
+      path: SimpleBrowser/Info.plist
+      properties:
+        CFBundleDisplayName: Simple
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: AccentColor
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIAppFonts:
+          - Inter.ttf
+          - InstrumentSerif-Regular.ttf
+          - InstrumentSerif-Italic.ttf
+        CFBundleURLTypes:
+          - CFBundleURLName: app.simple.browser.sync
+            CFBundleURLSchemes:
+              - simplebrowser
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
+  SimpleBrowserTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: SimpleBrowserTests
+    dependencies:
+      - target: SimpleBrowser
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.simple.browser.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Simple.app/Simple
+        BUNDLE_LOADER: $(TEST_HOST)
+  SimpleBrowserUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: SimpleBrowserUITests
+    dependencies:
+      - target: SimpleBrowser
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.simple.browser.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: SimpleBrowser
+schemes:
+  SimpleBrowser:
+    build:
+      targets:
+        SimpleBrowser: all
+    test:
+      gatherCoverageData: false
+      targets:
+        - SimpleBrowserTests
+        - SimpleBrowserUITests

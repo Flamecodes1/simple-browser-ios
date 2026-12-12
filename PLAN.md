@@ -1,6 +1,6 @@
 # Simple Sync + Simple Browser fürs iPhone – Plan
 
-Stand: 12.12.2026. Status: **wartet auf Michis OK**. Erst danach wird gebaut.
+Stand: 12.12.2026. Status: **von Michi freigegeben** (12.12.2026), wird gebaut.
 
 Kurzfassung für Michi steht ganz unten („In einfachen Worten“).
 

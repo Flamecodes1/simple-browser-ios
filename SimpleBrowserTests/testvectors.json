@@ -1,0 +1,19 @@
+{
+  "blob": "ERERERERERERERER7p4kLEUIkbKJ5GicCR2rTxzGMBSpg4AD74YSDaf8tjSpfH1C0eeaa20FlmUFc50fbIQd1jH0fcAaRCC/F71arbABQ4NOfo8XpHcFVoM1bOkSJHCb8K2VkxnF4zh9Shul0galRuUAimIYT5ICiGzDtTP01tAEhBaxcxrLSSURcnsF7BHkr2mrlP30UkmRYtCiC0P7kjPY5phG5NlaJjWiNeax1bsY2qKZiPHC8Um2bdY8E0s3ytz7Ko7nBHl0lky2E8D/LkFi4KuwZE3tBVDLCB0lDMafeKV48SQnxrhj8QgDOPfsXBtIVtM3Ogflzu8rFsgxZTy2LVBaCjSXVm3XCWchmc4T04sevROwrmDl3Vw=",
+  "enc": "054797c64155b3170a043bbab2137d2647c9fd880317c241657939da979ac242",
+  "formatted": "K7Q2M-9XHRA-4BCDE-FGHJK-MNPQR",
+  "id": "bab180fbd808c5d93b9c7b3fc7dfcb2ffe9d03396b22a97b71d21a9a898ae4e6",
+  "item": {
+    "id": "8c2cf1c7865ca188a9da86c132bd9eec4888a03469d4042ff94bc6850ade71ff",
+    "key": "https://example.org/",
+    "kind": "bm"
+  },
+  "iterations": 600000,
+  "nonce": "111111111111111111111111",
+  "passphrase": "K7Q2M9XHRA4BCDEFGHJKMNPQR",
+  "plaintext": "{\"v\":1,\"k\":\"bm\",\"key\":\"https://example.org/\",\"c\":1,\"d\":\"0123456789abcdef\",\"del\":false,\"data\":{\"url\":\"https://example.org/\",\"title\":\"Beispiel\",\"created\":1700000000}}",
+  "salt": "simple-sync/v1",
+  "seed": "d8d735810eba08385bbf3c7accc4a34cfd6f276032a42b816a44cbbfbf9e3902",
+  "space": "16c3faeb12e31cd363a9f1ec6e8ca23d",
+  "token": "de77a53626dc86b963a7cb45da2c9af8b8894d650a02dc8d0d652ed15aed6b30"
+}

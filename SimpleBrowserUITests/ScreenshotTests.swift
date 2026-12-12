@@ -1,0 +1,63 @@
+import XCTest
+
+/// Drives the app in the simulator and saves screenshots (CI uploads them).
+/// Folder from TEST_RUNNER_SCREENSHOT_DIR; without it they only go into the test result.
+final class ScreenshotTests: XCTestCase {
+    var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-uitest"]
+    }
+
+    private func shot(_ name: String) {
+        let s = XCUIScreen.main.screenshot()
+        let a = XCTAttachment(screenshot: s)
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+        if let dir = ProcessInfo.processInfo.environment["SCREENSHOT_DIR"], !dir.isEmpty {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try? s.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+        }
+    }
+
+    func testStartPageSettingsAndBrowsing() throws {
+        app.launch()
+        XCTAssertTrue(app.textFields["start-search"].waitForExistence(timeout: 10))
+        shot("01-start")
+
+        app.buttons["menu"].tap()
+        app.buttons["Einstellungen"].tap()
+        XCTAssertTrue(app.otherElements["sync-card"].waitForExistence(timeout: 5) || app.textFields["sync-key-input"].waitForExistence(timeout: 5))
+        shot("02-settings")
+        app.buttons["done"].tap()
+
+        let search = app.textFields["start-search"]
+        search.tap()
+        search.typeText("example.com\n")
+        let loaded = app.webViews.staticTexts["Example Domain"].waitForExistence(timeout: 20)
+        shot("03-page")
+        XCTAssertTrue(loaded, "page loads")
+
+        app.buttons["tabs"].tap()
+        XCTAssertTrue(app.buttons["new-tab"].waitForExistence(timeout: 5))
+        shot("04-tabs")
+        app.buttons["new-tab"].tap()
+        XCTAssertTrue(app.textFields["start-search"].waitForExistence(timeout: 5))
+    }
+
+    func testDarkSchwarzWeiss() throws {
+        app.launchArguments += ["-AppleInterfaceStyle", "Dark"]
+        app.launch()
+        app.buttons["menu"].tap()
+        app.buttons["Einstellungen"].tap()
+        app.buttons["Schwarz-Weiß"].tap()
+        app.buttons["Dunkel"].tap()
+        shot("05-settings-sw-dark")
+        app.buttons["done"].tap()
+        XCTAssertTrue(app.textFields["start-search"].waitForExistence(timeout: 5))
+        shot("06-start-sw-dark")
+    }
+}

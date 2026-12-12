@@ -1,0 +1,127 @@
+import Foundation
+import WebKit
+
+/// The open tabs. Saves them as the session (which Simple Sync shows on the PC).
+@MainActor
+final class BrowserModel: ObservableObject {
+    @Published private(set) var tabs: [BrowserTab] = []
+    @Published var activeID: UUID?
+    /// Bumped when anything of the active tab changes (title, url) for views that list tabs.
+    @Published private(set) var revision = 0
+
+    let blocker: ContentBlocker
+    unowned let app: AppModel
+    private var saveTask: Task<Void, Never>?
+    static let maxTabs = 100
+
+    init(app: AppModel, blocker: ContentBlocker) {
+        self.app = app
+        self.blocker = blocker
+    }
+
+    var active: BrowserTab? { tabs.first { $0.id == activeID } ?? tabs.last }
+
+    func restore() {
+        let session = app.store.loadSession()
+        tabs = session.tabs.prefix(Self.maxTabs).map { t in
+            BrowserTab(owner: self, url: URL(string: t.url).flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil }, title: t.title)
+        }
+        if tabs.isEmpty { tabs = [BrowserTab(owner: self)] }
+        let i = min(max(session.active, 0), tabs.count - 1)
+        activeID = tabs[i].id
+        tabs[i].ensureLoaded()
+    }
+
+    // MARK: tabs
+
+    @discardableResult
+    func newTab(_ url: URL? = nil, select: Bool = true) -> BrowserTab {
+        let tab = BrowserTab(owner: self)
+        if tabs.count >= Self.maxTabs, let first = tabs.first { close(first) }
+        tabs.append(tab)
+        if select { activeID = tab.id }
+        if let url { tab.load(url) }
+        changed()
+        return tab
+    }
+
+    func openInNewTab(_ url: URL) { newTab(url) }
+
+    func select(_ tab: BrowserTab) {
+        activeID = tab.id
+        tab.ensureLoaded()
+        changed()
+    }
+
+    func close(_ tab: BrowserTab) {
+        guard let i = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        tab.close()
+        tabs.remove(at: i)
+        if tabs.isEmpty { tabs = [BrowserTab(owner: self)] }
+        if activeID == tab.id { activeID = tabs[min(i, tabs.count - 1)].id }
+        active?.ensureLoaded()
+        changed()
+    }
+
+    func closeAll() {
+        tabs.forEach { $0.close() }
+        tabs = [BrowserTab(owner: self)]
+        activeID = tabs[0].id
+        changed()
+    }
+
+    /// Opens what was typed in the address bar in the active tab.
+    func go(_ input: String) {
+        switch Omnibox.resolve(input, engine: app.searchEngine) {
+        case .url(let u), .search(let u): open(u)
+        case .newTab: active?.showStart()
+        }
+    }
+
+    func open(_ url: URL) {
+        if let tab = active { tab.load(url) } else { newTab(url) }
+        changed()
+    }
+
+    // MARK: callbacks from tabs
+
+    func tabChanged(_ tab: BrowserTab) { changed() }
+
+    func webViewCreated(_ tab: BrowserTab) { objectWillChange.send() }
+
+    func visited(_ url: URL, title: String) {
+        guard let s = url.scheme, s == "http" || s == "https" else { return }
+        app.recordVisit(url: url.absoluteString, title: title)
+    }
+
+    func blockerWanted(for url: URL?) -> Bool {
+        guard app.adblockEnabled else { return false }
+        guard let host = Omnibox.siteKey(url) else { return true }
+        return app.store.siteAdblock(host) ?? true
+    }
+
+    /// Settings or site exceptions changed (here or through sync): re-apply on all tabs.
+    func refreshBlocker() {
+        for t in tabs { t.applyBlocker(for: t.url) }
+    }
+
+    // MARK: session
+
+    private func changed() {
+        revision &+= 1
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveSession()
+        }
+    }
+
+    func saveSession() {
+        let list = tabs.map { SessionTab(url: $0.url?.absoluteString ?? "simple://newtab", title: $0.title) }
+        let active = tabs.firstIndex { $0.id == activeID } ?? 0
+        let before = app.store.loadSession()
+        app.store.saveSession(list, active: active)
+        if before.tabs != list || before.active != active { app.sync.poke(after: 10) }
+    }
+}
