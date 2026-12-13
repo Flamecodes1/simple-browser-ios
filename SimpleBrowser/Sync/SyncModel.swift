@@ -32,7 +32,10 @@ enum SyncModel {
     static let historyWindow: Int64 = 90
     static let day: Int64 = 86_400
     static let maxDayEntries = 400
-    static let maxDayBytes = 60_000
+    /// A day's payload stays below this, leaving room for the item envelope under `maxPlain`.
+    static let maxDayBytes = 59_000
+    /// Largest plaintext pushed; the server takes blobs up to 64 KiB.
+    static let maxPlain = 60_000
     static let maxTabs = 100
     static let maxTitle = 200
 
@@ -62,10 +65,16 @@ enum SyncModel {
     }
 
     static func webURL(_ u: String) -> Bool {
-        u.count <= 2048 && (u.hasPrefix("https://") || u.hasPrefix("http://"))
+        u.utf8.count <= 2048 && (u.hasPrefix("https://") || u.hasPrefix("http://"))
     }
 
-    static func short(_ t: String) -> String { String(t.prefix(maxTitle)) }
+    /// Cuts after `maxTitle` Unicode scalars, exactly like the PC (`chars().take`), so both
+    /// sides produce the same history payload.
+    static func short(_ t: String) -> String {
+        var v = String.UnicodeScalarView()
+        v.append(contentsOf: t.unicodeScalars.prefix(maxTitle))
+        return String(v)
+    }
 
     static func firstDay(_ nowS: Int64) -> Int64 { floorDiv(nowS, day) - (historyWindow - 1) }
 
@@ -204,6 +213,11 @@ enum SyncModel {
                     if latest == nil || latest! < t {
                         try s.db.run("INSERT INTO history(url, title, visited_at) VALUES (?, ?, ?)", [.text(url), .text(short(title)), .int(t)])
                         added += 1
+                    } else if latest == t {
+                        // Same visit, title changed later (e.g. "(2) Inbox"): take the remote
+                        // title, otherwise both sides would push their version back and forth.
+                        added += try s.db.run("UPDATE history SET title = ? WHERE url = ? AND visited_at = ? AND title <> ?",
+                                              [.text(short(title)), .text(url), .int(t), .text(short(title))])
                     }
                 }
             }

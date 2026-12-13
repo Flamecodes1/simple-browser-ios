@@ -29,6 +29,11 @@ final class AppModel: ObservableObject {
             await blocker.load()
             browser.refreshBlocker()
         }
+        // First start compiles the lists (can take a while): don't hold pages back longer.
+        Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if !blocker.ready { browser.forceContinue() }
+        }
     }
 
     // MARK: settings

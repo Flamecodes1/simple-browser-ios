@@ -210,4 +210,75 @@ final class EngineTests: XCTestCase {
             XCTAssertEqual(error as? NetError, .unknown)
         }
     }
+
+    func testLaterTitleOfSameVisitSettles() async throws {
+        let net = FakeServer(), pc = mem(), phone = mem()
+        let day = Self.nowS - Self.nowS % Self.day
+        pc.addHistory(url: "https://mail.example/", title: "", at: day + 100)
+        try await run(pc, net, "pc", 0)
+        try await run(phone, net, "phone", 1)
+        // The page sets its title after the visit was recorded (same visited_at).
+        pc.updateHistoryTitle(url: "https://mail.example/", title: "(2) Mail")
+        try await run(pc, net, "pc", 2)
+        try await run(phone, net, "phone", 3)
+        XCTAssertEqual(phone.history().first?.title, "(2) Mail")
+        let a = try await run(pc, net, "pc", 4)
+        let b = try await run(phone, net, "phone", 5)
+        let c = try await run(pc, net, "pc", 6)
+        XCTAssertEqual([a.pushed, b.pushed, c.pushed], [0, 0, 0], "no ping-pong")
+    }
+
+    func testPushWhoseAnswerGotLostIsNotRetriedForever() async throws {
+        let net = LossyServer(), pc = mem()
+        try await run(pc, net.inner, "pc", 0)
+        pc.addBookmark(url: "https://lost.example/", title: "Lost")
+        net.loseNext = true
+        do {
+            let ctx = SyncModel.Ctx(device: "pc", deviceName: "PC", nowS: Self.nowS + 1)
+            _ = try await SyncEngine(store: pc, keys: keys, net: net, ctx: ctx, nowMs: (Self.nowS + 1) * 1000).round()
+            XCTFail("answer was lost")
+        } catch {}
+        let ctx2 = SyncModel.Ctx(device: "pc", deviceName: "PC", nowS: Self.nowS + 2)
+        _ = try await SyncEngine(store: pc, keys: keys, net: net, ctx: ctx2, nowMs: (Self.nowS + 2) * 1000).round()
+        XCTAssertTrue(SyncState.all(pc).allSatisfy { !$0.dirty })
+        let r = try await run(pc, net.inner, "pc", 3)
+        XCTAssertEqual(r.pushed, 0)
+    }
+
+    func testOldHistoryClearDoesNotTravelWhenJoining() async throws {
+        let net = FakeServer(), pc = mem()
+        let day = Self.nowS - Self.nowS % Self.day
+        pc.addHistory(url: "https://kept.example/", title: "Kept", at: day + 100)
+        try await run(pc, net, "pc", 0)
+        let phone = mem()
+        phone.clearHistory() // long before joining
+        phone.syncReset() // what joining does
+        try await run(phone, net, "phone", 10)
+        try await run(pc, net, "pc", 20)
+        XCTAssertEqual(pc.history().count, 1, "PC history must survive")
+        XCTAssertEqual(phone.history().count, 1, "phone gets the PC history")
+    }
+
+    func testTitlesAreCutLikeOnThePc() {
+        // 199 letters + a flag (2 scalars): the PC keeps 200 scalars = half the flag.
+        let t = String(repeating: "a", count: 199) + "🇩🇪"
+        XCTAssertEqual(SyncModel.short(t).unicodeScalars.count, 200)
+    }
+}
+
+/// Commits pushes but loses the answer once (app suspended, timeout).
+final class LossyServer: SyncTransport, @unchecked Sendable {
+    let inner = FakeServer()
+    var loseNext = false
+
+    func open(space: String, token: String) async throws -> Int64 { try await inner.open(space: space, token: token) }
+    func pull(space: String, token: String, since: Int64, limit: Int) async throws -> PullPage {
+        try await inner.pull(space: space, token: token, since: since, limit: limit)
+    }
+    func push(space: String, token: String, items: [WireItem]) async throws -> [String] {
+        let r = try await inner.push(space: space, token: token, items: items)
+        if loseNext { loseNext = false; throw NetError.offline("lost") }
+        return r
+    }
+    func forget(space: String, token: String) async throws { try await inner.forget(space: space, token: token) }
 }

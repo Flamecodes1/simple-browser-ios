@@ -26,7 +26,8 @@ final class SyncService: ObservableObject {
 
     static let idle: TimeInterval = 120
     static let focusGap: TimeInterval = 30
-    private static let account = "secret"
+    /// UI tests run with their own (empty) key, never the real one.
+    private static let account = ProcessInfo.processInfo.arguments.contains("-uitest") ? "secret-uitest" : "secret"
 
     init(store: Store, net: SyncTransport = SupabaseTransport()) {
         self.store = store
@@ -117,6 +118,8 @@ final class SyncService: ObservableObject {
         do {
             return .success(try await SyncEngine(store: store, keys: keys, net: net, ctx: ctx, nowMs: unixMs()).round())
         } catch NetError.unknown {
+            // Switched off ("delete on the server") while this round ran: don't re-create it.
+            guard self.keys?.space == keys.space else { return .failure(.unknown) }
             // The space was deleted on another device: start fresh with the same key.
             store.syncReset()
             do {
@@ -178,7 +181,15 @@ final class SyncService: ObservableObject {
     /// Switches sync off on this device; `forget` also deletes the data on the server.
     func disable(forget: Bool) async throws {
         if forget, let k = keys {
-            do { try await net.forget(space: k.space, token: k.token) } catch NetError.unknown {}
+            // Stop rounds first, so a running one cannot re-create the space afterwards.
+            keys = nil; due = nil
+            do {
+                try await net.forget(space: k.space, token: k.token)
+            } catch NetError.unknown {
+            } catch {
+                keys = k
+                throw error
+            }
         }
         _ = Keychain.delete(account: Self.account)
         store.syncReset()

@@ -20,6 +20,7 @@ fn main() {
     let rules: Vec<serde_json::Value> = rules
         .into_iter()
         .map(|r| serde_json::to_value(r).expect("rule as JSON"))
+        .map(separator_class)
         .filter(webkit_ok)
         .collect();
     println!("{} rules WebKit can compile", rules.len());
@@ -33,6 +34,18 @@ fn main() {
         std::fs::write(&path, serde_json::to_string(&list).unwrap()).unwrap();
         println!("{path}: {} rules", list.len());
     }
+}
+
+/// A few filters keep the ABP separator `^` escaped (`\^`), which would only match a literal
+/// caret. Turn it into what it means: one separator character (after a host: `/`, `:`, `?`).
+fn separator_class(mut rule: serde_json::Value) -> serde_json::Value {
+    if let Some(f) = rule["trigger"]["url-filter"].as_str() {
+        if f.contains("\\^") {
+            let fixed = f.replace("\\^", "[/:?=&]");
+            rule["trigger"]["url-filter"] = serde_json::Value::String(fixed);
+        }
+    }
+    rule
 }
 
 /// url-filter supports only a small regex subset (no `|`, `{n}`, `\d`, `\b`, …), ASCII only;

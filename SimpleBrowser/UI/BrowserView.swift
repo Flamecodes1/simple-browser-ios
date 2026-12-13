@@ -76,7 +76,7 @@ struct BrowserView: View {
             Group {
                 switch s {
                 case .tabs: TabsView(browser: browser, close: { sheet = nil })
-                case .settings: SettingsView(sync: sync)
+                case .settings: SettingsView(sync: sync, blocker: app.blocker)
                 case .history: HistoryView(close: { sheet = nil })
                 case .bookmarks: BookmarksView(close: { sheet = nil })
                 }
@@ -88,8 +88,14 @@ struct BrowserView: View {
         }
         .onOpenURL { url in
             Task {
-                message = await app.handle(url)
-                if url.scheme == "simplebrowser", message == nil { sheet = .settings }
+                let msg = await app.handle(url)
+                if msg != nil, sheet != nil {
+                    // An alert under an open sheet would never show: close the sheet first.
+                    sheet = nil
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                }
+                message = msg
+                if url.scheme == "simplebrowser", msg == nil { sheet = .settings }
             }
         }
         .alert("Simple Sync", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
@@ -105,12 +111,29 @@ struct TabContent: View {
     @ObservedObject var tab: BrowserTab
     var openSheet: (Sheet) -> Void
 
+    @Environment(\.palette) var p
+
     var body: some View {
         if tab.isStart || tab.webView == nil {
             StartPage(openSheet: openSheet)
         } else if let wv = tab.webView {
             WebViewContainer(webView: wv).ignoresSafeArea(.container, edges: .top)
+                .overlay {
+                    if let problem = tab.loadError { errorPage(problem) }
+                }
         }
+    }
+
+    private func errorPage(_ problem: String) -> some View {
+        VStack(spacing: 14) {
+            Text("Seite lässt sich nicht laden").font(Fonts.serif(28)).foregroundStyle(p.text)
+            Text(problem).font(Fonts.ui(14)).foregroundStyle(p.text2).multilineTextAlignment(.center)
+            Button("Nochmal versuchen") { tab.reload() }
+                .buttonStyle(InkButtonStyle())
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(p.bg)
     }
 }
 

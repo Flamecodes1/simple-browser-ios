@@ -178,7 +178,10 @@ final class Store {
                         [.text(key), .text(value)])
     }
 
+    /// Forgets everything about sync (turned off, or joining another space). Also forgets
+    /// when history was last cleared: a clear from before joining must not travel to the
+    /// new space and wipe the other devices' history.
     func syncReset() {
-        try? db.exec("DELETE FROM sync_state; DELETE FROM sync_meta WHERE key <> 'device' AND key <> 'history_cleared_at';")
+        try? db.exec("DELETE FROM sync_state; DELETE FROM sync_meta WHERE key <> 'device';")
     }
 }

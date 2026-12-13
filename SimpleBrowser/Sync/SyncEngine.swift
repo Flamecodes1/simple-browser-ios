@@ -145,7 +145,14 @@ final class SyncEngine {
         let del = p["del"] as? Bool ?? false
         let data = p["data"] ?? NSNull()
         clock = max(clock, c)
-        if let known = SyncState.get(store, kind, key), known.clock >= c { return [] }
+        if let known = SyncState.get(store, kind, key), known.clock >= c {
+            // Our own push landed although its answer got lost: the server has exactly
+            // what we wanted to send, so stop pushing (it would be refused forever).
+            if known.dirty, known.clock == c, p["d"] as? String == ctx.device {
+                SyncState.setClean(store, kind, key, clock: c)
+            }
+            return []
+        }
         if kind == SyncModel.tabs && key == ctx.device { return [] }
 
         let ch = SyncModel.apply(store, ctx, kind: kind, key: key, del: del, data: data)
@@ -178,7 +185,7 @@ final class SyncEngine {
             }
             let plain: [String: Any] = ["v": 1, "k": st.kind, "key": st.key, "c": st.clock, "d": ctx.device, "del": del, "data": data]
             let bytes = Data(JSON.text(plain).utf8)
-            if bytes.count > 60_000 { continue }
+            if bytes.count > SyncModel.maxPlain { continue }
             let id = keys.itemId(kind: st.kind, key: st.key)
             guard let blob = try? keys.seal(itemId: id, plaintext: bytes) else { continue }
             wire.append((st, WireItem(id: id, clock: st.clock, rev: 0, blob: blob)))

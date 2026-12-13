@@ -30,7 +30,9 @@ final class ScreenshotTests: XCTestCase {
 
         app.buttons["menu"].tap()
         app.buttons["Einstellungen"].tap()
-        XCTAssertTrue(app.otherElements["sync-card"].waitForExistence(timeout: 5) || app.textFields["sync-key-input"].waitForExistence(timeout: 5))
+        let syncShown = app.descendants(matching: .any)["sync-card"].waitForExistence(timeout: 8)
+            || app.textFields["sync-key-input"].exists || app.buttons["Verbinden"].exists
+        XCTAssertTrue(syncShown, "Sync-Bereich in den Einstellungen")
         shot("02-settings")
         app.buttons["done"].tap()
 

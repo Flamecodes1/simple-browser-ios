@@ -59,6 +59,12 @@ targets:
               - simplebrowser
         NSAppTransportSecurity:
           NSAllowsArbitraryLoadsInWebContent: true
+        # Web pages may ask for these (video calls, QR scanners, "save image", maps);
+        # without the texts iOS ends the app instead of asking.
+        NSCameraUsageDescription: Eine Webseite möchte die Kamera benutzen.
+        NSMicrophoneUsageDescription: Eine Webseite möchte das Mikrofon benutzen.
+        NSPhotoLibraryAddUsageDescription: Bilder von Webseiten in deinen Fotos sichern.
+        NSLocationWhenInUseUsageDescription: Eine Webseite möchte deinen Standort wissen.
   SimpleBrowserTests:
     type: bundle.unit-test
     platform: iOS

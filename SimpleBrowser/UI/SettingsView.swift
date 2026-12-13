@@ -3,6 +3,8 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject var sync: SyncService
+    /// Observed directly so "Wird vorbereitet …" turns into the real status.
+    @ObservedObject var blocker: ContentBlocker
     @Environment(\.palette) var p
 
     var body: some View {
@@ -68,8 +70,8 @@ struct SettingsView: View {
     }
 
     private var blockerStatus: String {
-        if !app.blocker.ready { return "Wird vorbereitet …" }
-        if !app.blocker.failed.isEmpty { return "Teilweise aktiv (\(app.blocker.lists.count) von \(ContentBlocker.files.count) Listen)" }
+        if !blocker.ready { return "Wird vorbereitet …" }
+        if !blocker.failed.isEmpty { return "Teilweise aktiv (\(blocker.lists.count) von \(ContentBlocker.files.count) Listen)" }
         return "EasyList + EasyPrivacy, auf YouTube ohne Werbung"
     }
 
@@ -110,6 +112,7 @@ struct SyncCard: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sync-card")
     }
 

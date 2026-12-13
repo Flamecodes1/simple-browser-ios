@@ -101,8 +101,17 @@ final class BrowserModel: ObservableObject {
     }
 
     /// Settings or site exceptions changed (here or through sync): re-apply on all tabs.
+    /// Also lets pages through that waited for the blocker after app start.
     func refreshBlocker() {
-        for t in tabs { t.applyBlocker(for: t.url) }
+        for t in tabs {
+            t.applyBlocker(for: t.url)
+            t.continueWaiting()
+        }
+    }
+
+    /// The blocker is still compiling after a few seconds: load waiting pages anyway.
+    func forceContinue() {
+        for t in tabs { t.continueWaiting(force: true) }
     }
 
     // MARK: session
