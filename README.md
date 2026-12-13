@@ -42,5 +42,9 @@ Den QR-Code mit der iPhone-**Kamera** scannen → „In Simple öffnen“. Ferti
   WebKit-Content-Blocker-JSON um (macht die CI).
 - Sync-Protokoll: siehe `PLAN.md`. `SimpleBrowserTests/testvectors.json` kommt vom PC
   (`src-tauri/src/sync/testvectors.json`). Beide Seiten müssen dieselben Bytes rechnen.
-- CI (`.github/workflows/ios.yml`): Tests im Simulator, Bildschirmfotos, unsignierte
-  `Simple.ipa`. Tag `ios-v*` → GitHub-Release.
+- Bau: **Codemagic** (`codemagic.yaml`, Gratis-Kontingent, Mac mini M2): Blocklisten,
+  Tests im Simulator, Bildschirmfotos, unsignierte `Simple.ipa` als Artefakt. Das Release
+  lädt man von dort auf GitHub hoch (`gh release create ios-vX.Y.Z Simple.ipa`) und trägt
+  Größe, Datum und Version in `altstore.json` ein.
+- `.github/workflows/ios.yml` macht dasselbe auf GitHub Actions (dort ist das Konto zurzeit
+  wegen einer Abrechnungssperre blockiert).

@@ -114,7 +114,10 @@ struct TabContent: View {
     @Environment(\.palette) var p
 
     var body: some View {
-        if tab.isStart || tab.webView == nil {
+        if tab.waiting != nil && tab.webView == nil {
+            // First page after start, waiting a moment for the ad blocker.
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if tab.isStart || tab.webView == nil {
             StartPage(openSheet: openSheet)
         } else if let wv = tab.webView {
             WebViewContainer(webView: wv).ignoresSafeArea(.container, edges: .top)

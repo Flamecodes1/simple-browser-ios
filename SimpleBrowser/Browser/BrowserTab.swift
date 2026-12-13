@@ -23,8 +23,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// Restored but not yet loaded (lazy session restore).
     private var pending: URL?
     /// Waiting for the ad blocker to be ready (first seconds after start).
-    private(set) var waiting: URL?
-    private var skipWait = false
+    @Published private(set) var waiting: URL?
+    /// The address that failed to load ("Nochmal versuchen" loads it again).
+    private var failedURL: URL?
 
     init(owner: BrowserModel, url: URL? = nil, title: String = "") {
         self.owner = owner
@@ -42,11 +43,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     func load(_ target: URL) {
         url = target
         loadError = nil
-        // The ad blocker needs a moment after app start; don't let the first page slip
-        // through unblocked (BrowserModel.refreshBlocker() continues, at the latest after 4 s).
-        if !skipWait, let owner, !owner.blocker.ready, owner.blockerWanted(for: target) {
+        failedURL = nil
+        // The ad blocker needs a moment after app start; don't let the first page of a tab
+        // slip through unblocked (BrowserModel continues it, at the latest after 4 s).
+        if webView == nil, let owner, !owner.waitExpired, !owner.blocker.ready, owner.blockerWanted(for: target) {
             waiting = target
-            owner.objectWillChange.send()
             return
         }
         waiting = nil
@@ -55,9 +56,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         wv.load(URLRequest(url: target))
     }
 
-    /// Loads what waited for the blocker (`force`: also if it is still not ready).
-    func continueWaiting(force: Bool = false) {
-        if force { skipWait = true }
+    /// Loads what waited for the blocker.
+    func continueWaiting() {
         if let w = waiting { load(w) }
     }
 
@@ -68,12 +68,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     func goForward() { webView?.goForward() }
 
     func reload() {
+        if let f = failedURL { load(f); return } // retry what failed, not the page before
         loadError = nil
         if let u = url { applyBlocker(for: u) }
         if let wv = webView, wv.url != nil { wv.reload() } else if let u = url { load(u) }
     }
 
-    func stop() { webView?.stopLoading() }
+    func stop() {
+        if waiting != nil { waiting = nil; if webView == nil { url = nil } }
+        webView?.stopLoading()
+    }
 
     /// Back to the start page in this tab. The page is closed (no sound keeps playing,
     /// nothing in the background can pull the tab back); the next address gets a fresh one.
@@ -154,7 +158,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     private func sync(_ wv: WKWebView) {
         guard url != nil || wv.isLoading else { return } // on the start page
-        if let u = wv.url { url = u }
+        if loadError == nil, let u = wv.url { url = u } // keep showing the address that failed
         title = wv.title ?? ""
         canGoBack = true // back from the first page leads to the start page
         canGoForward = wv.canGoForward
@@ -198,6 +202,9 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
         // Cancelled (new navigation started) or handed to iOS / a download: not a failure.
         if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
         if e.domain == "WebKitErrorDomain" && (e.code == 102 || e.code == 204) { return }
+        let failing = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? url
+        failedURL = failing
+        if let failing { url = failing }
         loadError = e.localizedDescription
     }
 
@@ -224,16 +231,27 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
                         field: String?) async -> (ok: Bool, text: String?) {
         guard var top = webView.window?.rootViewController else { return (false, nil) }
         while let next = top.presentedViewController { top = next }
+        if top.isBeingDismissed || top.isBeingPresented { return (false, nil) }
         let host = webView.url?.host ?? ""
         let alert = UIAlertController(title: host.isEmpty ? nil : host, message: message, preferredStyle: .alert)
         if let field { alert.addTextField { $0.text = field } }
         return await withCheckedContinuation { (c: CheckedContinuation<(ok: Bool, text: String?), Never>) in
+            let answer = DialogAnswer(c)
             for (label, ok) in buttons {
-                alert.addAction(UIAlertAction(title: label, style: ok ? .default : .cancel) { _ in
-                    c.resume(returning: (ok, alert.textFields?.first?.text))
+                alert.addAction(UIAlertAction(title: label, style: ok ? .default : .cancel) { [weak alert] _ in
+                    answer.give((ok, alert?.textFields?.first?.text))
                 })
             }
             top.present(alert, animated: true)
+            // Could not be shown, or went away without a button (e.g. a sheet closed under it):
+            // answer "cancel" so the page does not hang forever.
+            Task { @MainActor [weak alert] in
+                while true {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    guard let alert, alert.presentingViewController != nil else { break }
+                }
+                answer.give((false, nil))
+            }
         }
     }
 
@@ -246,5 +264,15 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         webView.reload()
+    }
+}
+
+/// Hands WebKit exactly one answer per JavaScript dialog (only touched on the main thread).
+private final class DialogAnswer: @unchecked Sendable {
+    private var c: CheckedContinuation<(ok: Bool, text: String?), Never>?
+    init(_ c: CheckedContinuation<(ok: Bool, text: String?), Never>) { self.c = c }
+    func give(_ v: (ok: Bool, text: String?)) {
+        c?.resume(returning: v)
+        c = nil
     }
 }

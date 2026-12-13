@@ -216,8 +216,12 @@ enum SyncModel {
                     } else if latest == t {
                         // Same visit, title changed later (e.g. "(2) Inbox"): take the remote
                         // title, otherwise both sides would push their version back and forth.
-                        added += try s.db.run("UPDATE history SET title = ? WHERE url = ? AND visited_at = ? AND title <> ?",
-                                              [.text(short(title)), .text(url), .int(t), .text(short(title))])
+                        let mine = (try s.db.query("SELECT title FROM history WHERE url = ? AND visited_at = ? LIMIT 1",
+                                                   [.text(url), .int(t)])).first?.first?.text ?? ""
+                        if short(mine) != short(title) {
+                            added += try s.db.run("UPDATE history SET title = ? WHERE url = ? AND visited_at = ?",
+                                                  [.text(short(title)), .text(url), .int(t)])
+                        }
                     }
                 }
             }

@@ -23,6 +23,8 @@ final class SyncService: ObservableObject {
     private var lastRound: Date?
     private var loop: Task<Void, Never>?
     private var wake: CheckedContinuation<Void, Never>?
+    /// "Delete on the server" is running.
+    private var forgetting = false
 
     static let idle: TimeInterval = 120
     static let focusGap: TimeInterval = 30
@@ -72,6 +74,7 @@ final class SyncService: ObservableObject {
     private func run() async {
         while !Task.isCancelled {
             guard let keys else { await sleep(until: nil); continue }
+            if forgetting { await sleep(until: Date().addingTimeInterval(1)); continue }
             let at = due ?? (lastRound ?? Date()).addingTimeInterval(Self.idle)
             if at > Date() { await sleep(until: at); continue }
             due = nil
@@ -83,6 +86,7 @@ final class SyncService: ObservableObject {
                 store.syncReset() // switched off or to another key meanwhile: drop what this round wrote
                 continue
             }
+            if forgetting { continue } // disable() finishes the job
             switch result {
             case .success(let report):
                 lastOk = Date(); offline = false; error = nil
@@ -119,7 +123,7 @@ final class SyncService: ObservableObject {
             return .success(try await SyncEngine(store: store, keys: keys, net: net, ctx: ctx, nowMs: unixMs()).round())
         } catch NetError.unknown {
             // Switched off ("delete on the server") while this round ran: don't re-create it.
-            guard self.keys?.space == keys.space else { return .failure(.unknown) }
+            guard !forgetting, self.keys?.space == keys.space else { return .failure(.unknown) }
             // The space was deleted on another device: start fresh with the same key.
             store.syncReset()
             do {
@@ -181,15 +185,12 @@ final class SyncService: ObservableObject {
     /// Switches sync off on this device; `forget` also deletes the data on the server.
     func disable(forget: Bool) async throws {
         if forget, let k = keys {
-            // Stop rounds first, so a running one cannot re-create the space afterwards.
-            keys = nil; due = nil
+            // No new rounds meanwhile, and a running one must not re-create the space.
+            forgetting = true
+            defer { forgetting = false }
             do {
                 try await net.forget(space: k.space, token: k.token)
-            } catch NetError.unknown {
-            } catch {
-                keys = k
-                throw error
-            }
+            } catch NetError.unknown {}
         }
         _ = Keychain.delete(account: Self.account)
         store.syncReset()

@@ -109,9 +109,13 @@ final class BrowserModel: ObservableObject {
         }
     }
 
+    /// After a few seconds pages stop waiting for the blocker (it may still be compiling).
+    private(set) var waitExpired = false
+
     /// The blocker is still compiling after a few seconds: load waiting pages anyway.
     func forceContinue() {
-        for t in tabs { t.continueWaiting(force: true) }
+        waitExpired = true
+        for t in tabs { t.continueWaiting() }
     }
 
     // MARK: session

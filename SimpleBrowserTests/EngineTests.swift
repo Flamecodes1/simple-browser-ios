@@ -234,11 +234,11 @@ final class EngineTests: XCTestCase {
         pc.addBookmark(url: "https://lost.example/", title: "Lost")
         net.loseNext = true
         do {
-            let ctx = SyncModel.Ctx(device: "pc", deviceName: "PC", nowS: Self.nowS + 1)
+            let ctx = SyncModel.Ctx(device: "pc", deviceName: "Gerät pc", nowS: Self.nowS + 1)
             _ = try await SyncEngine(store: pc, keys: keys, net: net, ctx: ctx, nowMs: (Self.nowS + 1) * 1000).round()
             XCTFail("answer was lost")
         } catch {}
-        let ctx2 = SyncModel.Ctx(device: "pc", deviceName: "PC", nowS: Self.nowS + 2)
+        let ctx2 = SyncModel.Ctx(device: "pc", deviceName: "Gerät pc", nowS: Self.nowS + 2)
         _ = try await SyncEngine(store: pc, keys: keys, net: net, ctx: ctx2, nowMs: (Self.nowS + 2) * 1000).round()
         XCTAssertTrue(SyncState.all(pc).allSatisfy { !$0.dirty })
         let r = try await run(pc, net.inner, "pc", 3)

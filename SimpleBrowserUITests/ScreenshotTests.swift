@@ -39,7 +39,9 @@ final class ScreenshotTests: XCTestCase {
         let search = app.textFields["start-search"]
         search.tap()
         search.typeText("example.com\n")
-        let loaded = app.webViews.staticTexts["Example Domain"].waitForExistence(timeout: 20)
+        // example.com changes its wording now and then; any of its texts is enough.
+        let text = NSPredicate(format: "label CONTAINS[c] 'domain' OR label CONTAINS[c] 'example'")
+        let loaded = app.webViews.staticTexts.matching(text).firstMatch.waitForExistence(timeout: 20)
         shot("03-page")
         XCTAssertTrue(loaded, "page loads")
 
