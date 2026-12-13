@@ -14,7 +14,8 @@ Einmalig am PC (Windows):
 
 1. **iTunes** aus dem Microsoft Store installieren und einmal öffnen.
 2. **AltServer** von [altstore.io](https://altstore.io) installieren und starten (Symbol unten rechts in der Taskleiste).
-3. iPhone per Kabel anschließen, am iPhone „Vertrauen“ tippen.
+3. iPhone per Kabel anschließen, am iPhone „Vertrauen“ tippen. In iTunes beim iPhone
+   „Mit diesem iPhone über WLAN synchronisieren“ anhaken (damit klappt das Auffrischen ohne Kabel).
 4. AltServer-Symbol → „Install AltStore“ → dein iPhone wählen → **Apple-ID selbst eintippen**.
 5. Am iPhone: Einstellungen → Allgemein → VPN und Geräteverwaltung → deine Apple-ID → „Vertrauen“.
 6. Am iPhone: Einstellungen → Datenschutz und Sicherheit → **Entwicklermodus** an (iPhone startet neu).
