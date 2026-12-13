@@ -31,7 +31,7 @@ Sonst AltStore öffnen → „My Apps“ → „Refresh All“.
 
 ## Mit dem PC verbinden
 
-Am PC in Simple: Einstellungen → Simple Sync → „Einschalten“ → „iPhone verbinden“.
+Am PC in Simple: Einstellungen → Sync → „Einschalten“ → „Gerät verbinden“.
 Den QR-Code mit der iPhone-**Kamera** scannen → „In Simple öffnen“. Fertig.
 (Oder den Schlüssel in der App unter Einstellungen → Simple Sync eintippen.)
 

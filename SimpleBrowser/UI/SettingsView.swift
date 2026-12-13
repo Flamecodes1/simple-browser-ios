@@ -117,7 +117,7 @@ struct SyncCard: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Lesezeichen, Verlauf, offene Tabs und Aussehen zwischen PC und iPhone abgleichen. Alles wird auf dem Gerät verschlüsselt – der Server sieht nur Zeichensalat.")
                 .font(Fonts.ui(14)).foregroundStyle(p.text2)
-            Text("Am PC: Einstellungen → Simple Sync → „Einschalten“, dann „iPhone verbinden“. Den QR-Code mit der iPhone-Kamera scannen oder den Schlüssel hier eintippen:")
+            Text("Am PC: Einstellungen → Sync → „Einschalten“, dann „Gerät verbinden“. Den QR-Code mit der iPhone-Kamera scannen oder den Schlüssel hier eintippen:")
                 .font(Fonts.ui(13)).foregroundStyle(p.text3)
             TextField("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", text: $input)
                 .font(.system(size: 16, design: .monospaced))
