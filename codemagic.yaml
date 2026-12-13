@@ -1,0 +1,90 @@
+# Bau auf Codemagic (Mac-Rechner, Gratis-Kontingent). Gleiche Schritte wie
+# .github/workflows/ios.yml – solange GitHub Actions gesperrt ist, läuft der
+# Bau hier. Keine Geheimnisse nötig: die App wird unsigniert gebaut, AltStore
+# signiert sie auf dem iPhone mit Michis Apple-ID.
+workflows:
+  ios:
+    name: Simple für iPhone
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    cache:
+      cache_paths:
+        - $HOME/.cargo/registry
+        - $HOME/.cargo/git
+        - $CM_BUILD_DIR/tools/blocklist/target
+    triggering:
+      events:
+        - push
+        - tag
+      branch_patterns:
+        - pattern: main
+          include: true
+      tag_patterns:
+        - pattern: ios-v*
+          include: true
+      cancel_previous_builds: true
+    scripts:
+      - name: Werkzeuge
+        script: |
+          brew install xcodegen
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "PATH=$HOME/.cargo/bin:$PATH" >> "$CM_ENV"
+          fi
+
+      - name: Werbeblocker-Listen erzeugen
+        script: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cd tools/blocklist
+          cargo run --release -- ../../Blocklists ../../SimpleBrowser/Resources/Blocklists
+
+      - name: Xcode-Projekt erzeugen
+        script: xcodegen generate
+
+      - name: App bauen (unsigniert, für AltStore)
+        script: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild build \
+            -project SimpleBrowser.xcodeproj -scheme SimpleBrowser -configuration Release \
+            -sdk iphoneos -destination generic/platform=iOS \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            > build/build-release.log 2>&1 || { grep -E "error:|warning: .*Simple" build/build-release.log | head -80; tail -30 build/build-release.log; exit 1; }
+          tail -3 build/build-release.log
+          rm -rf Payload && mkdir Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/Simple.app Payload/
+          zip -qry Simple.ipa Payload
+          ls -l Simple.ipa
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/Simple.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Payload/Simple.app/Info.plist
+
+      - name: Tests (Simulator)
+        script: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          ios = sorted((k for k in d if "iOS" in k), key=lambda k: [int(x) for x in k.rsplit("iOS-", 1)[1].split("-")])
+          for rt in reversed(ios):
+              phones = [x for x in d[rt] if x["name"].startswith("iPhone") and "Pro" in x["name"]] or [x for x in d[rt] if x["name"].startswith("iPhone")]
+              if phones:
+                  print(phones[0]["udid"]); break
+          ')
+          xcrun simctl list devices | grep "$UDID"
+          mkdir -p screenshots
+          export TEST_RUNNER_SCREENSHOT_DIR="$CM_BUILD_DIR/screenshots"
+          export TEST_RUNNER_SIMPLE_LIVE=1
+          xcodebuild test \
+            -project SimpleBrowser.xcodeproj -scheme SimpleBrowser \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -resultBundlePath build/Tests.xcresult \
+            CODE_SIGNING_ALLOWED=NO > build/build-test.log 2>&1 || true
+          grep -E "Test Case .*(passed|failed)|error:|\*\* TEST" build/build-test.log | head -120
+          grep -q "\*\* TEST SUCCEEDED \*\*" build/build-test.log
+    artifacts:
+      - Simple.ipa
+      - screenshots/*.png
+      - build/*.log
