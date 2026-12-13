@@ -1,0 +1,47 @@
+{
+  "name": "Simple",
+  "identifier": "app.simple.source",
+  "subtitle": "Simple für iPhone",
+  "description": "Der Simple-Browser fürs iPhone, mit Simple Sync zum PC.",
+  "iconURL": "https://raw.githubusercontent.com/Flamecodes1/simple-browser-ios/main/SimpleBrowser/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+  "website": "https://github.com/Flamecodes1/simple-browser-ios",
+  "apps": [
+    {
+      "name": "Simple",
+      "bundleIdentifier": "app.simple.browser.ios",
+      "developerName": "Simple",
+      "subtitle": "Schlichter Browser mit Werbeblocker und Sync",
+      "localizedDescription": "Schlichter Browser mit eingebautem Werbeblocker (EasyList + EasyPrivacy, YouTube ohne Werbung). Simple Sync gleicht Lesezeichen, Verlauf, offene Tabs und Aussehen mit dem PC ab, Ende-zu-Ende verschlüsselt: Der Server sieht nur Zeichensalat.",
+      "iconURL": "https://raw.githubusercontent.com/Flamecodes1/simple-browser-ios/main/SimpleBrowser/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "tintColor": "1C1B19",
+      "category": "utilities",
+      "screenshotURLs": [],
+      "version": "0.1.0",
+      "versionDate": "2026-12-13",
+      "versionDescription": "Erste Version.",
+      "downloadURL": "https://github.com/Flamecodes1/simple-browser-ios/releases/download/ios-v0.1.0/Simple.ipa",
+      "size": 2076511,
+      "versions": [
+        {
+          "version": "0.1.0",
+          "buildVersion": "1",
+          "date": "2026-12-13",
+          "localizedDescription": "Erste Version.",
+          "downloadURL": "https://github.com/Flamecodes1/simple-browser-ios/releases/download/ios-v0.1.0/Simple.ipa",
+          "size": 2076511,
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "Eine Webseite möchte die Kamera benutzen.",
+          "NSMicrophoneUsageDescription": "Eine Webseite möchte das Mikrofon benutzen.",
+          "NSPhotoLibraryAddUsageDescription": "Bilder von Webseiten in deinen Fotos sichern.",
+          "NSLocationWhenInUseUsageDescription": "Eine Webseite möchte deinen Standort wissen."
+        }
+      }
+    }
+  ],
+  "news": []
+}
