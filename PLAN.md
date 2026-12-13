@@ -1,6 +1,6 @@
 # Simple Sync + Simple Browser fürs iPhone – Plan
 
-Stand: 12.12.2026. Status: **von Michi freigegeben** (12.12.2026), wird gebaut.
+Stand: 13.12.2026. Status: **pausiert** – Michi braucht keine Handy-App. Der Code wurde nie gebaut (GitHub Actions wegen Abrechnungssperre blockiert; `codemagic.yaml` liegt bereit). Simple Sync bleibt im PC-Browser für PC ↔ PC; das Format ist unverändert, die App könnte später wieder anknüpfen.
 
 Kurzfassung für Michi steht ganz unten („In einfachen Worten“).
 
