@@ -1,0 +1,27 @@
+name: Xcode-Projekt
+description: Werkzeuge, Werbeblocker-Listen und Xcode-Projekt
+
+runs:
+  using: composite
+  steps:
+    - name: Rust-Cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          tools/blocklist/target
+        key: blocklist-${{ runner.os }}-${{ hashFiles('tools/blocklist/Cargo.lock', 'tools/blocklist/src/**') }}
+
+    - name: Werkzeuge, Listen und Projekt
+      shell: bash
+      run: |
+        xcodebuild -version
+        HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen & brew=$!
+        if ! command -v cargo >/dev/null 2>&1; then
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          export PATH="$HOME/.cargo/bin:$PATH"
+        fi
+        (cd tools/blocklist && cargo run --release -- ../../Blocklists ../../SimpleBrowser/Resources/Blocklists)
+        wait $brew
+        xcodegen generate

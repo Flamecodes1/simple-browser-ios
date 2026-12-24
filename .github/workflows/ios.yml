@@ -6,50 +6,33 @@ on:
     tags: ['ios-v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Rechner (z. B. macos-26 oder xcode-27)
+        default: macos-26
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
 
+# IPA und Tests laufen gleichzeitig: Die IPA gibt es auch, wenn der Simulator zickt.
 jobs:
-  build:
-    runs-on: xcode-27
-    timeout-minutes: 40
+  ipa:
+    name: IPA für AltStore
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 25
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: ./.github/actions/projekt
 
-      - name: Werkzeuge
-        run: |
-          xcodebuild -version
-          brew install xcodegen
-          if ! command -v cargo >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          fi
-
-      - name: Rust-Cache
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            tools/blocklist/target
-          key: blocklist-${{ hashFiles('tools/blocklist/Cargo.lock', 'tools/blocklist/src/**') }}
-
-      - name: Werbeblocker-Listen erzeugen
-        working-directory: tools/blocklist
-        run: cargo run --release -- ../../Blocklists ../../SimpleBrowser/Resources/Blocklists
-
-      - name: Xcode-Projekt erzeugen
-        run: xcodegen generate
-
-      # Zuerst die App, dann die Tests: Die IPA gibt es auch, wenn der Simulator zickt.
-      - name: App bauen (unsigniert, für AltStore)
+      - name: App bauen (unsigniert)
         run: |
           mkdir -p build
           xcodebuild build \
@@ -73,12 +56,34 @@ jobs:
           path: Simple.ipa
           if-no-files-found: error
 
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/ios-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" Simple.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Simple für iPhone ${GITHUB_REF_NAME#ios-v}" \
+            --notes "Zum Installieren mit AltStore. Anleitung: siehe README."
+
+  tests:
+    name: Tests und Bildschirmfotos
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/projekt
+
       - name: Tests (Simulator)
         env:
           TEST_RUNNER_SCREENSHOT_DIR: ${{ github.workspace }}/screenshots
           TEST_RUNNER_SIMPLE_LIVE: '1'
         run: |
+          mkdir -p build
           UDID=$(python3 tools/simulator.py)
+          xcrun simctl boot "$UDID" || true
           xcodebuild test \
             -project SimpleBrowser.xcodeproj -scheme SimpleBrowser \
             -destination "platform=iOS Simulator,id=$UDID" \
@@ -103,13 +108,3 @@ jobs:
           name: logs
           path: build/*.log
           if-no-files-found: ignore
-
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/ios-v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "${GITHUB_REF_NAME}" Simple.ipa \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Simple für iPhone ${GITHUB_REF_NAME#ios-v}" \
-            --notes "Zum Installieren mit AltStore. Anleitung: siehe README."
