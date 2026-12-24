@@ -8,8 +8,12 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: Rechner (z. B. macos-26 oder xcode-27)
-        default: macos-26
+        description: Rechner (z. B. macos-26-intel, macos-26 oder xcode-27)
+        default: macos-26-intel
+      ipa:
+        description: Auch die IPA bauen
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -22,7 +26,8 @@ concurrency:
 jobs:
   ipa:
     name: IPA für AltStore
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    if: github.event_name != 'workflow_dispatch' || inputs.ipa
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 25
     permissions:
       contents: write
@@ -68,30 +73,47 @@ jobs:
 
   tests:
     name: Tests und Bildschirmfotos
-    runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 30
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 45
+    env:
+      TEST_RUNNER_SCREENSHOT_DIR: ${{ github.workspace }}/screenshots
+      TEST_RUNNER_SIMPLE_LIVE: '1'
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/projekt
 
-      - name: Tests (Simulator)
-        env:
-          TEST_RUNNER_SCREENSHOT_DIR: ${{ github.workspace }}/screenshots
-          TEST_RUNNER_SIMPLE_LIVE: '1'
+      - name: Tests bauen
+        id: build
+        timeout-minutes: 20
         run: |
           mkdir -p build
           UDID=$(python3 tools/simulator.py)
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$UDID" || true
-          xcodebuild test \
-            -project SimpleBrowser.xcodeproj -scheme SimpleBrowser \
-            -destination "platform=iOS Simulator,id=$UDID" \
-            -parallel-testing-enabled NO \
-            -resultBundlePath build/Tests.xcresult \
-            CODE_SIGNING_ALLOWED=NO > build/build-test.log 2>&1 || true
-          grep -E "Test Case .*(passed|failed)|error:|\*\* TEST" build/build-test.log | head -150
-          grep -q "\*\* TEST SUCCEEDED \*\*" build/build-test.log
+          echo "XCB=-project SimpleBrowser.xcodeproj -scheme SimpleBrowser -derivedDataPath build/dd -destination id=$UDID" >> "$GITHUB_ENV"
+          xcodebuild build-for-testing \
+            -project SimpleBrowser.xcodeproj -scheme SimpleBrowser -derivedDataPath build/dd -destination "id=$UDID" \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO > build/test-build.log 2>&1
+
+      - name: Logik
+        timeout-minutes: 12
+        run: |
+          xcodebuild test-without-building $XCB -parallel-testing-enabled NO \
+            -only-testing:SimpleBrowserTests > build/test-logik.log 2>&1
+
+      - name: Oberfläche
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 12
+        run: |
+          xcodebuild test-without-building $XCB -parallel-testing-enabled NO \
+            -only-testing:SimpleBrowserUITests > build/test-oberflaeche.log 2>&1
+
+      # Eigener Schritt: So gibt es die Ergebnisse auch, wenn ein Schritt hängen bleibt.
+      - name: Ergebnis
+        if: always()
+        run: grep -hE "Test Case .*(passed|failed|skipped)|error:|Executed [0-9]+ test|\*\* TEST" build/test-*.log | head -200
 
       - name: Bildschirmfotos hochladen
         if: always()
@@ -102,7 +124,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Logs hochladen
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: logs

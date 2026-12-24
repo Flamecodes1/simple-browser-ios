@@ -23,6 +23,20 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// First letter alone, the rest in one burst: the simulator loses what comes while its keyboard
+    /// is still moving in. Once it is there, every letter has to arrive, with snow and suggestions.
+    private func type(_ text: String, into field: XCUIElement) {
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "keyboard")
+        let first = String(text.prefix(1))
+        field.typeText(first)
+        expectation(for: NSPredicate(format: "value == %@", first), evaluatedWith: field)
+        waitForExpectations(timeout: 10)
+        sleep(1)
+        field.typeText(String(text.dropFirst()))
+        XCTAssertEqual(field.value as? String, text, "letters got lost")
+    }
+
     func testStartPageSettingsAndBrowsing() throws {
         app.launch()
         XCTAssertTrue(app.textFields["start-search"].waitForExistence(timeout: 10))
@@ -39,14 +53,17 @@ final class ScreenshotTests: XCTestCase {
         app.buttons["menu"].tap()
         app.buttons["Downloads"].tap()
         XCTAssertTrue(app.buttons["done"].waitForExistence(timeout: 5))
+        shot("07-downloads")
         app.buttons["done"].tap()
 
         let search = app.textFields["start-search"]
-        search.tap()
-        search.typeText("example.com\n")
+        type("example.com", into: search)
+        sleep(2)
+        shot("08-typing")
+        search.typeText("\n")
         // example.com changes its wording now and then; any of its texts is enough.
         let text = NSPredicate(format: "label CONTAINS[c] 'domain' OR label CONTAINS[c] 'example'")
-        let loaded = app.webViews.staticTexts.matching(text).firstMatch.waitForExistence(timeout: 20)
+        let loaded = app.webViews.staticTexts.matching(text).firstMatch.waitForExistence(timeout: 30)
         shot("03-page")
         XCTAssertTrue(loaded, "page loads")
 
