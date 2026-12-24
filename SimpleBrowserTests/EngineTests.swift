@@ -259,11 +259,145 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(phone.history().count, 1, "phone gets the PC history")
     }
 
+    /// The app learned to sync more settings: its defaults must not overwrite the PC's choice.
+    func testSettingsAddedByAnUpdateKeepThePcsChoice() async throws {
+        let net = FakeServer(), pc = mem(), phone = mem()
+        pc.setSetting("quotes", true)
+        pc.setSetting("autoGroup", false)
+        try await run(pc, net, "pc", 0)
+        try await run(phone, net, "phone", 1)
+        XCTAssertEqual(phone.setting("quotes") as? Bool, true)
+
+        // The phone as an older build left it: remote items stored without being applied (empty
+        // hash), own defaults, another model id.
+        phone.setSetting("quotes", false)
+        phone.setSetting("autoGroup", true)
+        for key in ["quotes", "autoGroup"] {
+            var st = try XCTUnwrap(SyncState.get(phone, SyncModel.set, key))
+            st.hash = ""
+            st.dirty = false
+            st.put(phone)
+        }
+        phone.metaSet("model", "searchEngine,theme")
+        pc.setSetting("theme", "dark")
+        try await run(pc, net, "pc", 5)
+
+        let r = try await run(phone, net, "phone", 100)
+        XCTAssertEqual(phone.setting("quotes") as? Bool, true)
+        XCTAssertEqual(phone.setting("autoGroup") as? Bool, false)
+        XCTAssertEqual(phone.setting("theme") as? String, "dark")
+        XCTAssertEqual(r.pushed, 0)
+
+        // Same model again: own changes travel as before.
+        phone.setSetting("quotes", false)
+        let r2 = try await run(phone, net, "phone", 300)
+        XCTAssertEqual(r2.pushed, 1)
+        try await run(pc, net, "pc", 400)
+        XCTAssertEqual(pc.setting("quotes") as? Bool, false)
+    }
+
+    func testClearFromBeforeJoiningKeepsOwnHistory() async throws {
+        let net = FakeServer(), pc = mem(), phone = mem()
+        let day = Self.nowS - Self.nowS % Self.day
+        pc.addHistory(url: "https://pc.example/", title: "PC", at: day + 100)
+        try await run(pc, net, "pc", 0)
+        pc.clearHistory() // before the phone joined
+        try await run(pc, net, "pc", 1)
+
+        phone.addHistory(url: "https://mine.example/", title: "Mine", at: day + 50)
+        phone.putSiteIcon("mine.example", Data([1]))
+        try await run(phone, net, "phone", 10)
+        XCTAssertEqual(phone.history().map(\.url), ["https://mine.example/"])
+        XCTAssertNotNil(phone.siteIcon("mine.example"), "own icons stay")
+        let again = try await run(phone, net, "phone", 11)
+        XCTAssertEqual(again.pushed, 0)
+    }
+
+    func testAJoinThatFailsHalfwayIsStillAJoin() async throws {
+        let net = FlakyServer(), pc = mem(), phone = mem()
+        for i in 0..<4 { pc.addBookmark(url: "https://pc\(i).example/", title: "PC") }
+        pc.setSetting("look", "sw")
+        try await run(pc, net.inner, "pc", 0)
+
+        net.failAtPull = 2
+        let ctx = SyncModel.Ctx(device: "phone", deviceName: "iPhone", nowS: Self.nowS + 10)
+        let failing = SyncEngine(store: phone, keys: keys, net: net, ctx: ctx, nowMs: (Self.nowS + 10) * 1000)
+        do {
+            _ = try await failing.round()
+            XCTFail("the second page fails")
+        } catch {}
+        XCTAssertNotNil(phone.metaInt("last_rev"), "the first page was taken")
+
+        net.failAtPull = 0
+        let ctx2 = SyncModel.Ctx(device: "phone", deviceName: "iPhone", nowS: Self.nowS + 20)
+        _ = try await SyncEngine(store: phone, keys: keys, net: net, ctx: ctx2, nowMs: (Self.nowS + 20) * 1000).round()
+        XCTAssertEqual(phone.setting("look") as? String, "sw")
+        XCTAssertEqual(urls(phone).count, 4)
+        XCTAssertNil(phone.metaGet("join_mark"))
+        try await run(pc, net.inner, "pc", 30)
+        XCTAssertEqual(pc.setting("look") as? String, "sw", "the phone's defaults did not win")
+    }
+
+    /// Building one item must give the same payload as building all of them.
+    func testSingleItemMatchesTheFullSet() {
+        let s = mem()
+        let day = Self.nowS - Self.nowS % Self.day
+        s.addBookmark(url: "https://a.example/", title: "A")
+        s.setSiteAdblock("a.example", false)
+        s.setSetting("quotes", true)
+        s.addHistory(url: "https://a.example/1", title: "1", at: day + 5)
+        s.addHistory(url: "https://a.example/2", title: "2", at: day - Self.day + 5)
+        s.metaSet("history_cleared_at", String(day - 5 * Self.day))
+        s.saveSession([SessionTab(url: "https://a.example/", title: "A")], active: 0)
+        let ctx = SyncModel.Ctx(device: "d", deviceName: "iPhone", nowS: Self.nowS)
+        let all = SyncModel.localItems(s, ctx)
+        XCTAssertEqual(all.count, SyncModel.syncedSettings.count + 6)
+        for (k, v) in all {
+            XCTAssertEqual(SyncModel.localItem(s, ctx, k).map(SyncModel.hash), SyncModel.hash(v), "\(k)")
+        }
+        XCTAssertNil(SyncModel.localItem(s, ctx, SyncModel.Key(kind: SyncModel.set, key: "historyEnabled")))
+    }
+
+    /// Values the PC's start page can have (`WIDE_SLOTS`, `SIDE_SLOTS` in storage.rs).
+    func testKnowsAllStartPageValuesOfThePc() {
+        for v in ["schnell", "stream", "stocks", "weltzeit", "aufgaben", "none"] { XCTAssertTrue(SyncModel.validSetting("homeWide", v), v) }
+        for v in ["musik", "downloads", "fokus", "none"] { XCTAssertTrue(SyncModel.validSetting("homeSide", v), v) }
+        XCTAssertFalse(SyncModel.validSetting("homeWide", "quatsch"))
+    }
+
+    func testTooManyLongTabsAreCutButNeverTheActiveOne() {
+        let long = "https://x.example/" + String(repeating: "a", count: 1900)
+        let tabs = (0..<60).map { SessionTab(url: long + String($0), title: "T") }
+        let v = SyncModel.tabsPayload("iPhone", tabs, active: 59)
+        XCTAssertLessThanOrEqual(JSON.text(v).utf8.count, SyncModel.maxDayBytes)
+        let list = v["tabs"] as? [[String: String]] ?? []
+        let a = v["a"] as? Int ?? -1
+        XCTAssertTrue(list.indices.contains(a) && list[a]["u"] == long + "59")
+    }
+
     func testTitlesAreCutLikeOnThePc() {
         // 199 letters + a flag (2 scalars): the PC keeps 200 scalars = half the flag.
         let t = String(repeating: "a", count: 199) + "🇩🇪"
         XCTAssertEqual(SyncModel.short(t).unicodeScalars.count, 200)
     }
+}
+
+/// Serves two items per page and fails one pull.
+final class FlakyServer: SyncTransport, @unchecked Sendable {
+    let inner = FakeServer()
+    var pulls = 0
+    var failAtPull = 0
+
+    func open(space: String, token: String) async throws -> Int64 { try await inner.open(space: space, token: token) }
+    func pull(space: String, token: String, since: Int64, limit: Int) async throws -> PullPage {
+        pulls += 1
+        if pulls == failAtPull { throw NetError.offline("timeout") }
+        return try await inner.pull(space: space, token: token, since: since, limit: 2)
+    }
+    func push(space: String, token: String, items: [WireItem]) async throws -> [String] {
+        try await inner.push(space: space, token: token, items: items)
+    }
+    func forget(space: String, token: String) async throws { try await inner.forget(space: space, token: token) }
 }
 
 /// Commits pushes but loses the answer once (app suspended, timeout).

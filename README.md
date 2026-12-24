@@ -6,7 +6,24 @@ verschlüsselt. Der Server sieht nur Zeichensalat.
 
 - Werbeblocker: EasyList + EasyPrivacy (+ eigene Regeln), auch YouTube ohne Werbung
 - Kein Tracking, keine Konten, keine Passwörter im Sync
-- Adressleiste unten, Startseite mit „Vom PC weiterlesen“
+- Adressleiste unten mit Vorschlägen, Startseite mit „Vom PC weiterlesen“
+- Downloads (auch in der App „Dateien“ unter „Simple“), Suche auf der Seite, Desktop-Ansicht
+- Hintergrund-Tabs schlafen und geben ihren Speicher frei
+
+## Neu in 0.2.0
+
+- **Startseite:** Schnee und Grüße vom 1. Dezember bis 6. Januar, dein Name in der Begrüßung,
+  drei Schriften, Spruch des Tages, echte Symbole der Seiten statt Buchstaben.
+- **Adressleiste:** Vorschläge aus Lesezeichen, Verlauf und Suchmaschine (abschaltbar). Gerätenamen
+  im Heimnetz (`fritz.box`, `nas:5000`) öffnen, `next.js` wird gesucht. Gibt es eine erratene
+  Adresse nicht, wird danach gesucht.
+- **Downloads:** Dateien, die eine Seite nicht anzeigen kann, werden gespeichert. Vorher passierte nichts.
+- **Anmelde-Fenster** („Mit … anmelden“) bleiben mit ihrer Seite verbunden und melden sich zurück.
+- **Sparsamer:** höchstens sechs Seiten bleiben im Speicher, der Rest schläft und wacht an derselben
+  Stelle auf. Der Werbeblocker übersetzt seine Listen nur neu, wenn sie sich geändert haben.
+- **Sync:** gleicher Stand wie der PC (0.6.3). Neue Einstellungen übernehmen die Wahl vom PC, und
+  beim Verlassen der App wird noch schnell abgeglichen.
+- **YouTube:** dasselbe Skript wie am PC, ohne ständige Abfrage alle 250 ms.
 
 ## Installieren (AltStore, kostenlose Apple-ID)
 
@@ -43,9 +60,11 @@ Den QR-Code mit der iPhone-**Kamera** scannen → „In Simple öffnen“. Ferti
   WebKit-Content-Blocker-JSON um (macht die CI).
 - Sync-Protokoll: siehe `PLAN.md`. `SimpleBrowserTests/testvectors.json` kommt vom PC
   (`src-tauri/src/sync/testvectors.json`). Beide Seiten müssen dieselben Bytes rechnen.
-- Bau: **Codemagic** (`codemagic.yaml`, Gratis-Kontingent, Mac mini M2): Blocklisten,
-  Tests im Simulator, Bildschirmfotos, unsignierte `Simple.ipa` als Artefakt. Das Release
-  lädt man von dort auf GitHub hoch (`gh release create ios-vX.Y.Z Simple.ipa`) und trägt
-  Größe, Datum und Version in `altstore.json` ein.
-- `.github/workflows/ios.yml` macht dasselbe auf GitHub Actions (dort ist das Konto zurzeit
-  wegen einer Abrechnungssperre blockiert).
+- Bau auf **GitHub Actions** (`.github/workflows/ios.yml`): Blocklisten, unsignierte `Simple.ipa`,
+  danach Tests im Simulator und Bildschirmfotos. Beim Konto `Flamecodes1` übernimmt zurzeit kein
+  Mac-Runner die Läufe, deshalb braucht der Bau ein Konto, bei dem Actions läuft.
+- `codemagic.yaml` macht dasselbe auf Codemagic (Gratis-Kontingent).
+- Release: `gh release create ios-vX.Y.Z Simple.ipa`, danach Größe, Datum und Version in
+  `altstore.json` eintragen.
+- Vom PC übernommen und dort zu pflegen: `youtube.js`, Sprüche (`Quotes.swift`), Winter
+  (`Season.swift`), Adressleisten-Regeln (`omnibox.rs`), Filterlisten.

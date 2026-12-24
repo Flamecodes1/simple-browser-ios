@@ -36,6 +36,11 @@ final class ScreenshotTests: XCTestCase {
         shot("02-settings")
         app.buttons["done"].tap()
 
+        app.buttons["menu"].tap()
+        app.buttons["Downloads"].tap()
+        XCTAssertTrue(app.buttons["done"].waitForExistence(timeout: 5))
+        app.buttons["done"].tap()
+
         let search = app.textFields["start-search"]
         search.tap()
         search.typeText("example.com\n")

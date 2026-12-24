@@ -12,6 +12,7 @@ struct Palette {
     let bg, surface, surface2, paper, field, text, text2, text3, ink, inkContrast, border, seal, danger: Color
     let glows: [Color]
     let bunt: Bool
+    let dark: Bool
 
     static func make(look: String, dark: Bool) -> Palette {
         let bunt = look != "sw"
@@ -22,7 +23,7 @@ struct Palette {
                            inkContrast: Color(hex: 0x171614), border: Color(hex: 0xF4F0E9, alpha: 0.1),
                            seal: Color(hex: 0x8FC7A6), danger: Color(hex: 0xEC8A72),
                            glows: bunt ? [Color(hex: 0x5B4E8C), Color(hex: 0x8A5340), Color(hex: 0x2F6B56)] : [],
-                           bunt: bunt)
+                           bunt: bunt, dark: true)
         }
         return Palette(bg: Color(hex: bunt ? 0xF2EDE5 : 0xF7F4EF), surface: .white, surface2: Color(hex: 0xEFEAE2),
                        paper: Color(hex: bunt ? 0xFBF9F6 : 0xFBF9F5), field: Color(hex: 0xFCFAF7), text: Color(hex: 0x1D1B18),
@@ -30,7 +31,7 @@ struct Palette {
                        inkContrast: Color(hex: 0xFBF9F6), border: Color(hex: 0x1D1B18, alpha: 0.1),
                        seal: Color(hex: 0x2F6B4F), danger: Color(hex: 0xB0432F),
                        glows: bunt ? [Color(hex: 0xCFC3F7), Color(hex: 0xF9CDB8), Color(hex: 0xBFE6D5)] : [],
-                       bunt: bunt)
+                       bunt: bunt, dark: false)
     }
 }
 
@@ -53,9 +54,23 @@ enum Fonts {
     static func serif(_ size: CGFloat, italic: Bool = false) -> Font {
         .custom(italic ? "InstrumentSerif-Italic" : "InstrumentSerif-Regular", size: size)
     }
+
+    /// The greeting's fonts, the same three as on the PC (`greetfonts.ts`). The scripts are
+    /// drawn a little bigger so all three look the same size.
+    static let greetings: [(key: String, name: String)] =
+        [("serif", "Klassisch"), ("dancing-script", "Dancing Script"), ("caveat", "Caveat")]
+
+    static func greeting(_ key: String, _ size: CGFloat, italic: Bool = false) -> Font {
+        switch key {
+        case "dancing-script": return .custom("DancingScript-Regular", size: size * 1.02)
+        case "caveat": return .custom("Caveat-Regular", size: size * 1.18)
+        default: return serif(size, italic: italic)
+        }
+    }
 }
 
-/// Soft colored blobs behind the start page in the "bunt" look.
+/// Soft colored blobs behind the start page in the "bunt" look. Gradients instead of a blur:
+/// a blur over the whole screen was computed again for every card and every scroll step.
 struct GlowBackground: View {
     @Environment(\.palette) var p
 
@@ -64,19 +79,22 @@ struct GlowBackground: View {
             p.bg
             if p.bunt {
                 GeometryReader { g in
-                    let w = g.size.width
+                    let r = g.size.width * 0.8
                     ZStack {
-                        Circle().fill(p.glows[0]).frame(width: w * 0.9).offset(x: -w * 0.35, y: -g.size.height * 0.28)
-                        Circle().fill(p.glows[1]).frame(width: w * 0.8).offset(x: w * 0.4, y: -g.size.height * 0.05)
-                        Circle().fill(p.glows[2]).frame(width: w * 0.85).offset(x: -w * 0.1, y: g.size.height * 0.32)
+                        glow(p.glows[0], .init(x: 0.15, y: 0.22), r)
+                        glow(p.glows[1], .init(x: 0.9, y: 0.45), r * 0.95)
+                        glow(p.glows[2], .init(x: 0.4, y: 0.82), r)
                     }
-                    .frame(width: g.size.width, height: g.size.height)
-                    .blur(radius: 70)
-                    .opacity(0.7)
                 }
             }
         }
         .ignoresSafeArea()
+    }
+
+    private func glow(_ color: Color, _ center: UnitPoint, _ radius: CGFloat) -> some View {
+        RadialGradient(stops: [.init(color: color.opacity(0.7), location: 0), .init(color: color.opacity(0.42), location: 0.45),
+                               .init(color: color.opacity(0.12), location: 0.8), .init(color: color.opacity(0), location: 1)],
+                       center: center, startRadius: 0, endRadius: radius)
     }
 }
 

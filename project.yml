@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "2"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
 targets:
@@ -53,6 +53,11 @@ targets:
           - Inter.ttf
           - InstrumentSerif-Regular.ttf
           - InstrumentSerif-Italic.ttf
+          - DancingScript.ttf
+          - Caveat.ttf
+        # Downloads land in Documents: visible in the Files app as "Simple".
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         CFBundleURLTypes:
           - CFBundleURLName: app.simple.browser.sync
             CFBundleURLSchemes:

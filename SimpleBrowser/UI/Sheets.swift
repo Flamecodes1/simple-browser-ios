@@ -56,6 +56,7 @@ struct TabsView: View {
 }
 
 private struct TabRow: View {
+    @EnvironmentObject var app: AppModel
     @ObservedObject var tab: BrowserTab
     let active: Bool
     let select: () -> Void
@@ -65,13 +66,16 @@ private struct TabRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Button(action: select) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(tab.isStart ? "Neuer Tab" : (tab.title.isEmpty ? Omnibox.display(tab.url) : tab.title))
-                        .font(Fonts.ui(15, .semibold)).foregroundStyle(p.text).lineLimit(1)
-                    Text(tab.isStart ? "Startseite" : Omnibox.display(tab.url))
-                        .font(Fonts.ui(12)).foregroundStyle(p.text3).lineLimit(1)
+                HStack(spacing: 12) {
+                    SiteBadge(icons: app.icons, url: tab.url?.absoluteString ?? "", title: tab.isStart ? "Simple" : tab.title, size: 34)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tab.isStart ? "Neuer Tab" : (tab.title.isEmpty ? Omnibox.display(tab.url) : tab.title))
+                            .font(Fonts.ui(15, .semibold)).foregroundStyle(p.text).lineLimit(1)
+                        Text(tab.isStart ? "Startseite" : Omnibox.display(tab.url))
+                            .font(Fonts.ui(12)).foregroundStyle(p.text3).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -94,11 +98,21 @@ struct HistoryView: View {
     var close: () -> Void
     @Environment(\.palette) var p
     @State var visits: [Visit] = []
+    @State var search = ""
+    @State var loaded = false
     @State var confirm = false
 
     var body: some View {
         VStack(spacing: 0) {
             SheetHeader(lead: "", word: "Verlauf", close: close)
+            TextField("Im Verlauf suchen", text: $search)
+                .font(Fonts.ui(15))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(.horizontal, 16).frame(height: 42)
+                .background(p.field, in: Capsule())
+                .overlay(Capsule().stroke(p.border))
+                .padding(.horizontal, 16).padding(.vertical, 6)
             List {
                 ForEach(visits) { v in
                     Button {
@@ -115,22 +129,30 @@ struct HistoryView: View {
             }
             .scrollContentBackground(.hidden)
             .overlay {
-                if visits.isEmpty { Text("Noch nichts besucht.").font(Fonts.ui(14)).foregroundStyle(p.text3) }
+                if loaded, visits.isEmpty { Text(search.isEmpty ? "Noch nichts besucht." : "Nichts gefunden.").font(Fonts.ui(14)).foregroundStyle(p.text3) }
             }
             Button("Verlauf löschen", role: .destructive) { confirm = true }
                 .buttonStyle(InkButtonStyle(secondary: true))
                 .padding(16)
-                .disabled(visits.isEmpty)
+                .disabled(visits.isEmpty && search.isEmpty)
         }
         .background(p.paper.ignoresSafeArea())
-        .onAppear(perform: load)
-        .onChange(of: app.historyRevision) { _ in load() }
+        .task(id: "\(app.historyRevision)|\(search)") { await load() }
         .confirmationDialog("Den ganzen Verlauf löschen? Bei Simple Sync auch auf dem PC.", isPresented: $confirm, titleVisibility: .visible) {
             Button("Löschen", role: .destructive) { app.clearHistory() }
         }
     }
 
-    private func load() { visits = app.store.history(limit: 500) }
+    /// Reads up to 20 000 rows: after a short pause in typing and not on the main thread.
+    private func load() async {
+        if !search.isEmpty { try? await Task.sleep(nanoseconds: 150_000_000) }
+        guard !Task.isCancelled else { return }
+        let store = app.store, text = search
+        let found = await Task.detached(priority: .userInitiated) { store.history(matching: text, limit: 500) }.value
+        guard !Task.isCancelled else { return }
+        visits = found
+        loaded = true
+    }
 
     private func time(_ t: Int64) -> String {
         Date(timeIntervalSince1970: Double(t)).formatted(.relative(presentation: .named).locale(Locale(identifier: "de_DE")))

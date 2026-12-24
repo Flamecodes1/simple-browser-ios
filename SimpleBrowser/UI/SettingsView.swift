@@ -6,6 +6,7 @@ struct SettingsView: View {
     /// Observed directly so "Wird vorbereitet …" turns into the real status.
     @ObservedObject var blocker: ContentBlocker
     @Environment(\.palette) var p
+    @State var name = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -14,6 +15,7 @@ struct SettingsView: View {
                 VStack(spacing: 16) {
                     SyncCard(sync: sync)
                     look
+                    start
                     general
                     about
                 }
@@ -42,6 +44,45 @@ struct SettingsView: View {
         }
     }
 
+    private var start: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                title("Startseite")
+                TextField("Dein Name für die Begrüßung", text: $name)
+                    .font(Fonts.ui(15))
+                    .submitLabel(.done)
+                    .padding(12)
+                    .background(p.field, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(p.border))
+                    .onAppear { name = app.name }
+                    .onChange(of: name) { n in
+                        let clean = String(n.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+                        if clean != app.name { app.set("name", clean) }
+                    }
+                HStack {
+                    Text("Schrift").font(Fonts.ui(15)).foregroundStyle(p.text)
+                    Spacer()
+                    Picker("Schrift", selection: binding("greetFont", app.greetFont)) {
+                        ForEach(Fonts.greetings, id: \.key) { f in Text(f.name).tag(f.key) }
+                    }
+                    .tint(p.text2)
+                }
+                toggle("Spruch des Tages", nil, "quotes", app.quotes)
+                toggle("Winter", "Schnee und Grüße vom 1. Dezember bis 6. Januar", "winter", app.winter)
+            }
+        }
+    }
+
+    private func toggle(_ label: String, _ note: String?, _ key: String, _ value: Bool) -> some View {
+        Toggle(isOn: Binding(get: { value }, set: { app.set(key, $0) })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(Fonts.ui(15)).foregroundStyle(p.text)
+                if let note { Text(note).font(Fonts.ui(12)).foregroundStyle(p.text3) }
+            }
+        }
+        .tint(p.seal)
+    }
+
     private var general: some View {
         Card {
             VStack(alignment: .leading, spacing: 12) {
@@ -54,17 +95,9 @@ struct SettingsView: View {
                     }
                     .tint(p.text2)
                 }
-                Toggle(isOn: Binding(get: { app.adblockEnabled }, set: { app.set("adblockEnabled", $0) })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Werbeblocker").font(Fonts.ui(15)).foregroundStyle(p.text)
-                        Text(blockerStatus).font(Fonts.ui(12)).foregroundStyle(p.text3)
-                    }
-                }
-                .tint(p.seal)
-                Toggle(isOn: Binding(get: { app.historyEnabled }, set: { app.set("historyEnabled", $0) })) {
-                    Text("Verlauf speichern").font(Fonts.ui(15)).foregroundStyle(p.text)
-                }
-                .tint(p.seal)
+                toggle("Suchvorschläge", "Was du tippst, geht dafür an die Suchmaschine", "suggest", app.suggest)
+                toggle("Werbeblocker", blockerStatus, "adblockEnabled", app.adblockEnabled)
+                toggle("Verlauf speichern", nil, "historyEnabled", app.historyEnabled)
             }
         }
     }

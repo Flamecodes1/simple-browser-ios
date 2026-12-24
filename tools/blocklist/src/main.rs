@@ -17,23 +17,38 @@ fn main() {
     let (rules, used) = set.into_content_blocking().expect("content blocking conversion");
     println!("{} filters -> {} rules", used.len(), rules.len());
     // WebKit's rule compiler rejects a whole list for one bad rule: keep only what it accepts.
-    let rules: Vec<serde_json::Value> = rules
+    let mut rules: Vec<serde_json::Value> = rules
         .into_iter()
         .map(|r| serde_json::to_value(r).expect("rule as JSON"))
         .map(separator_class)
         .filter(webkit_ok)
+        .map(sorted_trigger)
         .collect();
+    // adblock-rust hands them out in a new order every time. Their order means nothing (the
+    // exceptions come last anyway), and the same lists must give the same files.
+    rules.sort_by_cached_key(|r| r.to_string());
     println!("{} rules WebKit can compile", rules.len());
     let _ = std::fs::create_dir_all(out);
     // Exceptions only cancel rules of their own list, so every file ends with all of them.
     let (allow, rest): (Vec<_>, Vec<_>) =
         rules.into_iter().partition(|r| r["action"]["type"] == "ignore-previous-rules");
+    let mut prints = serde_json::Map::new();
     for (i, chunk) in rest.chunks(CHUNK).enumerate() {
-        let path = format!("{out}/blocklist-{i}.json");
+        let name = format!("blocklist-{i}.json");
         let list: Vec<&serde_json::Value> = chunk.iter().chain(allow.iter()).collect();
-        std::fs::write(&path, serde_json::to_string(&list).unwrap()).unwrap();
-        println!("{path}: {} rules", list.len());
+        let text = serde_json::to_string(&list).unwrap();
+        std::fs::write(format!("{out}/{name}"), &text).unwrap();
+        println!("{name}: {} rules", list.len());
+        prints.insert(name, fingerprint(text.as_bytes()).into());
     }
+    // The app compiles a list again only when its fingerprint changed.
+    std::fs::write(format!("{out}/fingerprints.json"), serde_json::Value::Object(prints).to_string()).unwrap();
+}
+
+/// FNV-1a, 64 bit: the same for the same rules on every machine.
+fn fingerprint(bytes: &[u8]) -> String {
+    let h = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
+    format!("{h:016x}")
 }
 
 /// A few filters keep the ABP separator `^` escaped (`\^`), which would only match a literal
@@ -43,6 +58,16 @@ fn separator_class(mut rule: serde_json::Value) -> serde_json::Value {
         if f.contains("\\^") {
             let fixed = f.replace("\\^", "[/:?=&]");
             rule["trigger"]["url-filter"] = serde_json::Value::String(fixed);
+        }
+    }
+    rule
+}
+
+/// Domains and resource types in a fixed order.
+fn sorted_trigger(mut rule: serde_json::Value) -> serde_json::Value {
+    if let Some(trigger) = rule["trigger"].as_object_mut() {
+        for list in trigger.values_mut().filter_map(|v| v.as_array_mut()) {
+            list.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
         }
     }
     rule

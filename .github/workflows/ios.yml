@@ -10,24 +10,36 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: xcode-27
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Werkzeuge
-        run: brew install xcodegen
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
 
       - name: Rust-Cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             tools/blocklist/target
-          key: blocklist-${{ hashFiles('tools/blocklist/Cargo.lock', 'tools/blocklist/Cargo.toml') }}
+          key: blocklist-${{ hashFiles('tools/blocklist/Cargo.lock', 'tools/blocklist/src/**') }}
 
       - name: Werbeblocker-Listen erzeugen
         working-directory: tools/blocklist
@@ -36,73 +48,61 @@ jobs:
       - name: Xcode-Projekt erzeugen
         run: xcodegen generate
 
-      - name: Simulator wählen
-        id: sim
+      # Zuerst die App, dann die Tests: Die IPA gibt es auch, wenn der Simulator zickt.
+      - name: App bauen (unsigniert, für AltStore)
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, re, sys
-          d = json.load(sys.stdin)["devices"]
-          best = None
-          for rt, devs in d.items():
-              m = re.search(r"\.iOS-(\d+)-(\d+)$", rt)
-              if not m:
-                  continue
-              v = (int(m[1]), int(m[2]))
-              phones = [x for x in devs if x["name"].startswith("iPhone") and "Pro" in x["name"]] or [x for x in devs if x["name"].startswith("iPhone")]
-              if phones and (best is None or v > best[0]):
-                  best = (v, phones[0]["udid"])
-          print(best[1] if best else "")
-          ')
-          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-          xcrun simctl list devices | grep "$UDID"
+          mkdir -p build
+          xcodebuild build \
+            -project SimpleBrowser.xcodeproj -scheme SimpleBrowser -configuration Release \
+            -sdk iphoneos -destination generic/platform=iOS \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            > build/build-release.log 2>&1 || { grep -E "error:" build/build-release.log | sort -u | head -80; tail -30 build/build-release.log; exit 1; }
+          rm -rf Payload && mkdir Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/Simple.app Payload/
+          zip -qry Simple.ipa Payload
+          ls -l Simple.ipa
+          lipo -info Payload/Simple.app/Simple
+          for key in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion MinimumOSVersion; do
+            /usr/libexec/PlistBuddy -c "Print :$key" Payload/Simple.app/Info.plist
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Simple-ipa
+          path: Simple.ipa
+          if-no-files-found: error
 
       - name: Tests (Simulator)
         env:
           TEST_RUNNER_SCREENSHOT_DIR: ${{ github.workspace }}/screenshots
           TEST_RUNNER_SIMPLE_LIVE: '1'
         run: |
-          set -o pipefail
+          UDID=$(python3 tools/simulator.py)
           xcodebuild test \
             -project SimpleBrowser.xcodeproj -scheme SimpleBrowser \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -parallel-testing-enabled NO \
             -resultBundlePath build/Tests.xcresult \
-            CODE_SIGNING_ALLOWED=NO | tee build-test.log | grep -E "Test Case|error:|warning: .*Simple|\*\* TEST" || true
-          grep -q "\*\* TEST SUCCEEDED \*\*" build-test.log
+            CODE_SIGNING_ALLOWED=NO > build/build-test.log 2>&1 || true
+          grep -E "Test Case .*(passed|failed)|error:|\*\* TEST" build/build-test.log | head -150
+          grep -q "\*\* TEST SUCCEEDED \*\*" build/build-test.log
 
       - name: Bildschirmfotos hochladen
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: screenshots/
           if-no-files-found: ignore
 
-      - name: Test-Log hochladen
+      - name: Logs hochladen
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: test-log
-          path: build-test.log
-
-      - name: App bauen (unsigniert, für AltStore)
-        run: |
-          set -o pipefail
-          xcodebuild build \
-            -project SimpleBrowser.xcodeproj -scheme SimpleBrowser -configuration Release \
-            -sdk iphoneos -destination generic/platform=iOS \
-            -derivedDataPath build/dd \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -5
-          rm -rf Payload && mkdir Payload
-          cp -R build/dd/Build/Products/Release-iphoneos/Simple.app Payload/
-          zip -qry Simple.ipa Payload
-          ls -l Simple.ipa
-          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/Simple.app/Info.plist
-          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Payload/Simple.app/Info.plist
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Simple-ipa
-          path: Simple.ipa
+          name: logs
+          path: build/*.log
+          if-no-files-found: ignore
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/ios-v')
@@ -110,5 +110,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${GITHUB_REF_NAME}" Simple.ipa \
+            --repo "$GITHUB_REPOSITORY" \
             --title "Simple für iPhone ${GITHUB_REF_NAME#ios-v}" \
             --notes "Zum Installieren mit AltStore. Anleitung: siehe README."

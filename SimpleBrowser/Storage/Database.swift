@@ -6,10 +6,12 @@ enum SQLValue: Equatable {
     case int(Int64)
     case double(Double)
     case text(String)
+    case blob(Data)
     case null
 
     var int: Int64? { if case .int(let v) = self { return v }; if case .double(let d) = self { return Int64(d) }; return nil }
     var text: String? { if case .text(let v) = self { return v }; return nil }
+    var blob: Data? { if case .blob(let v) = self { return v }; return nil }
 }
 
 extension SQLValue: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral {
@@ -75,6 +77,9 @@ final class Database {
                 case SQLITE_INTEGER: row.append(.int(sqlite3_column_int64(stmt, i)))
                 case SQLITE_FLOAT: row.append(.double(sqlite3_column_double(stmt, i)))
                 case SQLITE_TEXT: row.append(.text(String(cString: sqlite3_column_text(stmt, i))))
+                case SQLITE_BLOB:
+                    let n = Int(sqlite3_column_bytes(stmt, i))
+                    row.append(.blob(sqlite3_column_blob(stmt, i).map { Data(bytes: $0, count: n) } ?? Data()))
                 default: row.append(.null)
                 }
             }
@@ -106,6 +111,8 @@ final class Database {
             case .int(let v): sqlite3_bind_int64(stmt, idx, v)
             case .double(let v): sqlite3_bind_double(stmt, idx, v)
             case .text(let v): sqlite3_bind_text(stmt, idx, v, -1, Database.transient)
+            case .blob(let v):
+                _ = v.withUnsafeBytes { sqlite3_bind_blob(stmt, idx, $0.baseAddress, Int32($0.count), Database.transient) }
             case .null: sqlite3_bind_null(stmt, idx)
             }
         }

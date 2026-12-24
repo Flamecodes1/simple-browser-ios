@@ -22,12 +22,19 @@ enum SyncModel {
         ("look", "bunt"),
         ("suggest", true),
         ("bookmarksPlace", "home"),
+        ("autoGroup", true),
+        ("lyrics", false),
+        ("quotes", false),
         ("homePreset", ""),
         ("homeWide", "schnell"),
         ("homeSide", "none"),
         ("stocks", ["AAPL", "NVDA", "SAP.DE", "^GDAXI"]),
         ("streams", ["netflix", "youtube", "disney", "prime", "twitch"]),
     ]
+
+    /// Identifies what this build syncs. A device that last synced with another one has stored
+    /// (without applying) or never seen the settings added since, see `SyncEngine.round`.
+    static var modelId: String { syncedSettings.map(\.0).joined(separator: ",") }
 
     static let historyWindow: Int64 = 90
     static let day: Int64 = 86_400
@@ -58,6 +65,8 @@ enum SyncModel {
         static let sites = Changes(rawValue: 4)
         static let history = Changes(rawValue: 8)
         static let tabs = Changes(rawValue: 16)
+        /// Only a history clear invalidates the stored site icons.
+        static let icons = Changes(rawValue: 32)
     }
 
     static func hash(_ v: Any) -> String {
@@ -92,7 +101,7 @@ enum SyncModel {
     static func localItems(_ s: Store, _ ctx: Ctx) -> [Key: Any] {
         var out: [Key: Any] = [:]
         for b in s.bookmarks() where webURL(b.url) {
-            out[Key(kind: bm, key: b.url)] = ["url": b.url, "title": short(b.title), "created": b.created] as [String: Any]
+            out[Key(kind: bm, key: b.url)] = bookmarkItem(b)
         }
         for (name, def) in syncedSettings {
             out[Key(kind: set, key: name)] = s.setting(name) ?? def
@@ -103,28 +112,76 @@ enum SyncModel {
         if historyEnabled(s) {
             let cleared = historyCleared(s)
             if cleared > 0 { out[Key(kind: hclear, key: "")] = ["until": cleared] }
-            for (d, v) in historyDays(s, nowS: ctx.nowS, cleared: cleared) {
+            for (d, v) in historyDays(s, from: firstDay(ctx.nowS) * day, to: .max, cleared: cleared) {
                 out[Key(kind: hist, key: String(d))] = v
             }
         }
-        let session = s.loadSession()
-        var tabs: [[String: Any]] = []
-        var active: Any = NSNull()
-        for (i, t) in session.tabs.enumerated() where tabs.count < maxTabs && webURL(t.url) {
-            if i == session.active { active = tabs.count }
-            tabs.append(["u": t.url, "t": short(t.title)])
-        }
-        out[Key(kind: SyncModel.tabs, key: ctx.device)] = ["name": ctx.deviceName, "os": "ios", "tabs": tabs, "a": active] as [String: Any]
+        out[Key(kind: tabs, key: ctx.device)] = tabsItem(s, ctx)
         return out
     }
 
-    static func localItem(_ s: Store, _ ctx: Ctx, _ k: Key) -> Any? { localItems(s, ctx)[k] }
+    /// The payload this device would now send for one item (after applying a remote version).
+    /// Builds just that one: a first pull asks for every pulled item, and building the whole
+    /// local set each time made joining a big space slow. Same payloads as `localItems`.
+    static func localItem(_ s: Store, _ ctx: Ctx, _ k: Key) -> Any? {
+        switch k.kind {
+        case bm:
+            guard webURL(k.key), let b = s.bookmark(k.key) else { return nil }
+            return bookmarkItem(b)
+        case set:
+            guard syncedSettings.contains(where: { $0.0 == k.key }) else { return nil }
+            return settingValue(s, k.key)
+        case site:
+            return s.siteAdblock(k.key).map { ["on": $0] }
+        case hclear:
+            let cleared = historyCleared(s)
+            guard k.key.isEmpty, historyEnabled(s), cleared > 0 else { return nil }
+            return ["until": cleared]
+        case hist:
+            guard historyEnabled(s), let d = Int64(k.key), d >= firstDay(ctx.nowS), d < Int64.max / day - 1 else { return nil }
+            return historyDays(s, from: d * day, to: (d + 1) * day, cleared: historyCleared(s))[d]
+        case tabs:
+            return k.key == ctx.device ? tabsItem(s, ctx) : nil
+        default:
+            return nil
+        }
+    }
 
-    /// History of the last 90 days, one payload per UTC day, each URL once (latest visit).
-    static func historyDays(_ s: Store, nowS: Int64, cleared: Int64) -> [Int64: Any] {
-        let start = firstDay(nowS) * day
-        let rows = (try? s.db.query("SELECT url, title, visited_at FROM history WHERE visited_at >= ? AND visited_at > ? ORDER BY visited_at ASC, id ASC",
-                                    [.int(start), .int(cleared)])) ?? []
+    private static func bookmarkItem(_ b: Bookmark) -> [String: Any] {
+        ["url": b.url, "title": short(b.title), "created": b.created]
+    }
+
+    private static func tabsItem(_ s: Store, _ ctx: Ctx) -> [String: Any] {
+        let session = s.loadSession()
+        var list: [SessionTab] = []
+        var active: Int?
+        for (i, t) in session.tabs.enumerated() where list.count < maxTabs && webURL(t.url) {
+            if i == session.active { active = list.count }
+            list.append(SessionTab(url: t.url, title: short(t.title)))
+        }
+        return tabsPayload(ctx.deviceName, list, active: active)
+    }
+
+    /// Open tabs below `maxDayBytes` (an item over `maxPlain` would never be pushed): while it
+    /// is too big, the last tab goes, but never the active one.
+    static func tabsPayload(_ name: String, _ tabs: [SessionTab], active: Int?) -> [String: Any] {
+        var list = tabs, active = active
+        while true {
+            var value: [String: Any] = ["name": name, "os": "ios", "a": NSNull()]
+            value["tabs"] = list.map { ["u": $0.url, "t": $0.title] }
+            if let active { value["a"] = active }
+            if JSON.text(value).utf8.count <= maxDayBytes { return value }
+            guard let drop = list.indices.last(where: { $0 != active }) else { return value }
+            list.remove(at: drop)
+            if let a = active, a > drop { active = a - 1 }
+        }
+    }
+
+    /// Visits with `from <= t < to` (and after `cleared`), one payload per UTC day, each URL
+    /// once (latest visit).
+    static func historyDays(_ s: Store, from: Int64, to: Int64, cleared: Int64) -> [Int64: Any] {
+        let rows = (try? s.db.query("SELECT url, title, visited_at FROM history WHERE visited_at >= ? AND visited_at < ? AND visited_at > ? ORDER BY visited_at ASC, id ASC",
+                                    [.int(from), .int(to), .int(cleared)])) ?? []
         var latest: [String: (String, String, Int64)] = [:] // "day|url" -> entry
         for r in rows {
             guard let url = r[0].text, let t = r[2].int, webURL(url) else { continue }
@@ -153,8 +210,8 @@ enum SyncModel {
         "look": ["bunt", "sw"],
         "bookmarksPlace": ["home", "bar", "both"],
         "homePreset": ["minimal", "musik", "kino", "boerse", "arbeit", ""],
-        "homeWide": ["schnell", "stream", "stocks", "none"],
-        "homeSide": ["musik", "downloads", "none"],
+        "homeWide": ["schnell", "stream", "stocks", "weltzeit", "aufgaben", "none"],
+        "homeSide": ["musik", "downloads", "fokus", "none"],
     ]
 
     static func isBool(_ v: Any) -> Bool {
@@ -172,6 +229,25 @@ enum SyncModel {
         case is [String]: return (v as? [Any]).map { $0.count <= 20 && $0.allSatisfy { $0 is String } } ?? false
         default: return false
         }
+    }
+
+    /// Highest history row id; rows above it were added later (see `applyJoining`).
+    static func historyMark(_ s: Store) -> Int64 {
+        (try? s.db.query("SELECT COALESCE(MAX(id), 0) FROM history"))?.first?.first?.int ?? 0
+    }
+
+    /// Like `apply` for the round in which this device joins the space (`mark` is `historyMark`
+    /// from before that round's pull). A history clear pulled then happened before this device
+    /// was part of the space: the history it already had stays (and so do its icons). Only what
+    /// this round pulled in is dropped when it is older than the clear, and the clear is
+    /// remembered so older remote days stay filtered.
+    static func applyJoining(_ s: Store, _ ctx: Ctx, kind: String, key: String, del: Bool, data: Any, mark: Int64) -> Changes {
+        guard kind == hclear, !del else { return apply(s, ctx, kind: kind, key: key, del: del, data: data) }
+        let until = ((data as? [String: Any])?["until"] as? NSNumber)?.int64Value ?? 0
+        guard until > historyCleared(s) else { return [] }
+        let n = (try? s.db.run("DELETE FROM history WHERE id > ? AND visited_at <= ?", [.int(mark), .int(until)])) ?? 0
+        s.metaSet("history_cleared_at", String(until))
+        return n > 0 ? .history : []
     }
 
     /// Applies a remote item locally. Returns what changed.
@@ -197,8 +273,10 @@ enum SyncModel {
             let until = (d["until"] as? NSNumber)?.int64Value ?? 0
             guard !del, until > historyCleared(s) else { return [] }
             _ = try? s.db.run("DELETE FROM history WHERE visited_at <= ?", [.int(until)])
+            s.clearSiteIcons()
             s.metaSet("history_cleared_at", String(until))
-            return .history
+            s.compact()
+            return [.history, .icons]
         case hist:
             guard !del, historyEnabled(s), let dayN = Int64(key), dayN >= firstDay(ctx.nowS) else { return [] }
             let cleared = historyCleared(s)
@@ -233,20 +311,26 @@ enum SyncModel {
         }
     }
 
-    /// Open tabs of other devices (newest first, last 14 days, only with tabs).
+    /// Open tabs of other devices (newest first, last 14 days, only with tabs). Held to the
+    /// rules of bookmarks: only http(s) addresses, short titles, and the active one must still
+    /// be in the list.
     static func remoteTabs(_ s: Store, own: String, nowMs: Int64) -> [RemoteDevice] {
         SyncState.all(s, kind: tabs)
             .filter { $0.key != own && !$0.hash.isEmpty }
             .compactMap { st -> RemoteDevice? in
                 guard let text = st.data, let v = JSON.parse(text) as? [String: Any] else { return nil }
-                let list = (v["tabs"] as? [[String: Any]] ?? []).compactMap { t -> RemoteDevice.Tab? in
-                    guard let u = t["u"] as? String, webURL(u) else { return nil }
-                    return RemoteDevice.Tab(url: u, title: t["t"] as? String ?? u)
+                let remoteActive = (v["a"] as? NSNumber)?.intValue
+                var list: [RemoteDevice.Tab] = []
+                var active: Int?
+                for (i, t) in (v["tabs"] as? [[String: Any]] ?? []).enumerated() where list.count < maxTabs {
+                    guard let u = t["u"] as? String, webURL(u) else { continue }
+                    if i == remoteActive { active = list.count }
+                    list.append(RemoteDevice.Tab(url: u, title: short(t["t"] as? String ?? u)))
                 }
                 let at = (v["at"] as? NSNumber)?.int64Value ?? 0
                 guard !list.isEmpty, nowMs - at < 14 * day * 1000 else { return nil }
-                return RemoteDevice(id: st.key, name: v["name"] as? String ?? "PC", os: v["os"] as? String ?? "",
-                                    tabs: list, active: (v["a"] as? NSNumber)?.intValue, at: at)
+                return RemoteDevice(id: st.key, name: short(v["name"] as? String ?? "PC"), os: v["os"] as? String ?? "",
+                                    tabs: list, active: active, at: at)
             }
             .sorted { $0.at > $1.at }
     }
@@ -292,6 +376,10 @@ struct SyncState: Equatable {
             INSERT INTO sync_state(kind, key, clock, hash, dirty, data) VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(kind, key) DO UPDATE SET clock = excluded.clock, hash = excluded.hash, dirty = excluded.dirty, data = excluded.data
             """, [.text(kind), .text(key), .int(clock), .text(hash), .int(dirty ? 1 : 0), data.map { SQLValue.text($0) } ?? SQLValue.null])
+    }
+
+    static func delete(_ s: Store, _ kind: String, _ key: String) {
+        _ = try? s.db.run("DELETE FROM sync_state WHERE kind = ? AND key = ?", [.text(kind), .text(key)])
     }
 
     static func setClean(_ s: Store, _ kind: String, _ key: String, clock: Int64) {

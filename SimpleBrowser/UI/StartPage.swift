@@ -1,31 +1,36 @@
 import SwiftUI
 
-/// New-tab page: greeting, search, "continue reading from the PC", bookmarks.
+/// New-tab page: greeting, search, "continue reading from the PC", bookmarks. In winter it snows.
 struct StartPage: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var syncState: SyncService
     var openSheet: (Sheet) -> Void
     @Environment(\.palette) var p
+    /// Read so the greeting follows the clock when the app comes back.
+    @Environment(\.scenePhase) var phase
+    @StateObject var suggest = SuggestModel()
     @State var query = ""
 
-    private var greeting: (String, String) {
-        let h = Calendar.current.component(.hour, from: Date())
-        switch h {
-        case ..<5: return ("Gute", "Nacht")
-        case ..<11: return ("Guten", "Morgen")
-        case ..<17: return ("Schönen", "Tag")
-        case ..<23: return ("Guten", "Abend")
-        default: return ("Gute", "Nacht")
-        }
-    }
+    private var winter: Bool { app.winter && Season.inWinter(Date()) }
 
     var body: some View {
         ZStack {
-            GlowBackground()
+            if winter { WinterBackground() } else { GlowBackground() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     header
-                    search
+                    VStack(spacing: 10) {
+                        search
+                        if !suggest.items.isEmpty {
+                            SuggestionList(model: suggest) { s in
+                                query = ""
+                                app.browser.open(s.url)
+                            }
+                            .padding(.vertical, 6)
+                            .background(p.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(p.border))
+                        }
+                    }
                     if let d = syncState.devices.first, let t = d.activeTab {
                         continueCard(d, t)
                     }
@@ -42,14 +47,33 @@ struct StartPage: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            (Text(greeting.0 + " ").font(Fonts.serif(52))
-                + Text(greeting.1).font(Fonts.serif(52, italic: true))
-                + Text(".").font(Fonts.serif(52)))
+        let now = Date()
+        let words = winter ? Season.winterGreeting(now) : Season.greeting(hour: Calendar.current.component(.hour, from: now))
+        let day = now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "de_DE")))
+        let feast = winter ? Season.winterDay(now) : ""
+        return VStack(alignment: .leading, spacing: 6) {
+            greeting(words.0, words.1)
                 .foregroundStyle(p.text)
-            Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "de_DE"))))
+                .minimumScaleFactor(0.6)
+                .accessibilityIdentifier("greeting")
+            Text(feast.isEmpty ? day : "\(day) · \(feast)")
                 .font(Fonts.ui(14)).foregroundStyle(p.text2)
+            if app.quotes {
+                Text(Quotes.of(now, winterOn: app.winter))
+                    .font(Fonts.serif(20, italic: true)).foregroundStyle(p.text2)
+                    .padding(.top, 6)
+            }
         }
+    }
+
+    /// "Guten *Abend*." or, with a name, "Guten Abend, *Michi*."
+    private func greeting(_ lead: String, _ word: String) -> Text {
+        let size: CGFloat = 50
+        let plain = Fonts.greeting(app.greetFont, size), italic = Fonts.greeting(app.greetFont, size, italic: true)
+        let name = app.name.trimmingCharacters(in: .whitespaces)
+        let first = Text(name.isEmpty ? "\(lead) " : "\(lead) \(word), ").font(plain)
+        let last = Text(name.isEmpty ? word : name).font(italic)
+        return first + last + Text(".").font(plain)
     }
 
     private var search: some View {
@@ -62,6 +86,7 @@ struct StartPage: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit { app.browser.go(query); query = "" }
+                .onChange(of: query) { q in suggest.update(q, app: app) }
                 .accessibilityIdentifier("start-search")
         }
         .padding(.horizontal, 18)
@@ -92,13 +117,7 @@ struct StartPage: View {
                 ForEach(app.bookmarks.prefix(16)) { b in
                     Button { open(b.url) } label: {
                         VStack(spacing: 6) {
-                            Text(initial(b))
-                                .font(Fonts.serif(26))
-                                .foregroundStyle(p.text)
-                                .frame(width: 58, height: 58)
-                                .background(p.bunt ? AnyShapeStyle(Material.thinMaterial) : AnyShapeStyle(p.surface),
-                                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(p.border))
+                            SiteBadge(icons: app.icons, url: b.url, title: b.title)
                             Text(b.title.isEmpty ? host(b.url) : b.title)
                                 .font(Fonts.ui(11)).foregroundStyle(p.text2).lineLimit(1)
                         }
@@ -153,9 +172,4 @@ struct StartPage: View {
     }
 
     private func host(_ s: String) -> String { Omnibox.display(URL(string: s)) }
-
-    private func initial(_ b: Bookmark) -> String {
-        let name = b.title.isEmpty ? host(b.url) : b.title
-        return name.first.map { String($0).uppercased() } ?? "•"
-    }
 }

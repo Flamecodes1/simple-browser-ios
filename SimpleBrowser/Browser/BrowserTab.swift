@@ -16,12 +16,29 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published private(set) var blockerOn = true
     /// Shown instead of a blank page when a page could not be loaded.
     @Published private(set) var loadError: String?
+    /// "Desktop-Seite" in the menu.
+    @Published private(set) var desktop = false
     private(set) var webView: WKWebView?
     private var observers: [NSKeyValueObservation] = []
     weak var owner: BrowserModel?
+    /// The tab whose page opened this one (login windows): it gets the focus back on close.
+    weak var opener: BrowserTab?
+    /// Opened by a script, not by a link: the two pages may still talk to each other (logins).
+    var isWindow = false
+    /// When the tab was last in front (the longest unused ones go to sleep first).
+    var lastUsed = Date()
 
-    /// Restored but not yet loaded (lazy session restore).
+    /// Not loaded: restored from the last session, or asleep.
     private var pending: URL?
+    /// Back/forward list and scroll position of a sleeping tab.
+    private var saved: Any?
+    /// The page's process ended while nobody was looking.
+    private var crashed = false
+    private var lastCrash = Date.distantPast
+    /// Where to go when the typed address turns out not to exist (see `Omnibox.guessedSearch`).
+    private var fallback: URL?
+    /// The address `fallback` belongs to: a redirect to a dead server is no reason to search.
+    private var typed: URL?
     /// Waiting for the ad blocker to be ready (first seconds after start).
     @Published private(set) var waiting: URL?
     /// The address that failed to load ("Nochmal versuchen" loads it again).
@@ -36,11 +53,50 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     var isStart: Bool { url == nil }
 
+    /// Called when the tab comes to the front.
     func ensureLoaded() {
-        if let p = pending { pending = nil; load(p) }
+        lastUsed = Date()
+        if crashed { crashed = false; webView?.reload() }
+        guard let p = pending else { return }
+        pending = nil
+        guard let state = saved, let owner, owner.waitExpired || owner.blocker.ready else { saved = nil; load(p); return }
+        saved = nil
+        let wv = makeWebView()
+        applyBlocker(for: p)
+        wv.interactionState = state // loads the page it was on, with its back list
+        if wv.backForwardList.currentItem == nil { wv.load(URLRequest(url: p)) }
     }
 
-    func load(_ target: URL) {
+    /// Gives the page's memory back. The tab stays in the list and wakes up where it was.
+    func sleep() {
+        guard let wv = webView, let u = url, let owner, owner.active !== self else { return }
+        let state = loadError == nil ? wv.interactionState : nil
+        let name = title
+        close()
+        crashed = false
+        loadError = nil
+        saved = state
+        pending = u
+        title = name
+        isLoading = false
+        progress = 0
+    }
+
+    /// Like `sleep`, but not while the page plays something.
+    func sleepIfQuiet() {
+        guard let wv = webView else { return }
+        Task { [weak self] in
+            let state = await wv.requestMediaPlaybackState()
+            if state != .playing { self?.sleep() }
+        }
+    }
+
+    func load(_ target: URL, fallback: URL? = nil) {
+        pending = nil
+        saved = nil
+        crashed = false
+        self.fallback = fallback
+        typed = target
         url = target
         loadError = nil
         failedURL = nil
@@ -58,7 +114,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     /// Loads what waited for the blocker.
     func continueWaiting() {
-        if let w = waiting { load(w) }
+        if let w = waiting { load(w, fallback: fallback) }
     }
 
     func goBack() {
@@ -73,6 +129,15 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         if let u = url { applyBlocker(for: u) }
         if let wv = webView, wv.url != nil { wv.reload() } else if let u = url { load(u) }
     }
+
+    func toggleDesktop() {
+        desktop.toggle()
+        webView?.customUserAgent = desktop ? Self.desktopAgent : nil
+        reload()
+    }
+
+    /// The search field of iOS over the page ("Auf der Seite suchen").
+    func find() { webView?.findInteraction?.presentFindNavigator(showingReplace: false) }
 
     func stop() {
         if waiting != nil { waiting = nil; if webView == nil { url = nil } }
@@ -90,6 +155,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         isLoading = false
         progress = 0
         loadError = nil
+        pending = nil
+        saved = nil
+        failedURL = nil
+        fallback = nil
+        crashed = false
         owner?.tabChanged(self)
     }
 
@@ -105,12 +175,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
             wv.removeFromSuperview()
         }
         webView = nil
-        applied = nil
     }
 
     // MARK: blocker
-
-    private var applied: (on: Bool, lists: Int)?
 
     /// Rule lists follow the per-site switch; changes count for the next load.
     func applyBlocker(for target: URL?) {
@@ -118,35 +185,60 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         let on = owner.blockerWanted(for: target)
         blockerOn = on
         guard let wv = webView else { return }
-        let now = (on, owner.blocker.lists.count)
-        if applied?.on != now.0 || applied?.lists != now.1 {
-            owner.blocker.apply(to: wv.configuration.userContentController, on: on)
-            applied = now
-        }
+        owner.blocker.apply(to: wv.configuration.userContentController, on: on)
     }
 
     // MARK: web view
 
-    private func makeWebView() -> WKWebView {
+    private static let safariVersion: String = {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(v.majorVersion).\(v.minorVersion)"
+    }()
+
+    private static let desktopAgent =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(safariVersion) Safari/605.1.15"
+
+    private static func configuration() -> WKWebViewConfiguration {
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = .audio
         cfg.websiteDataStore = .default()
-        let osVersion = ProcessInfo.processInfo.operatingSystemVersion
-        cfg.applicationNameForUserAgent = "Version/\(osVersion.majorVersion).\(osVersion.minorVersion) Mobile/15E148 Safari/604.1"
+        cfg.applicationNameForUserAgent = "Version/\(safariVersion) Mobile/15E148 Safari/604.1"
+        cfg.userContentController = controller()
+        return cfg
+    }
+
+    private static func controller() -> WKUserContentController {
         let ucc = WKUserContentController()
         for s in Scripts.all { ucc.addUserScript(s) }
-        cfg.userContentController = ucc
-        let wv = WKWebView(frame: .zero, configuration: cfg)
+        return ucc
+    }
+
+    /// The web view of a window that a page opens. WebKit loads its address itself.
+    func adopt(_ cfg: WKWebViewConfiguration, for target: URL?) -> WKWebView {
+        // WebKit hands over the opener's controller. With one of its own, switching the blocker
+        // for this page does not switch it for the opener too.
+        cfg.userContentController = Self.controller()
+        url = target ?? URL(string: "about:blank")
+        return makeWebView(cfg)
+    }
+
+    private func makeWebView(_ given: WKWebViewConfiguration? = nil) -> WKWebView {
+        let wv = WKWebView(frame: .zero, configuration: given ?? Self.configuration())
         wv.allowsBackForwardNavigationGestures = true
+        wv.isFindInteractionEnabled = true
+        if desktop { wv.customUserAgent = Self.desktopAgent }
+        let refresh = UIRefreshControl()
+        refresh.addTarget(self, action: #selector(pulled(_:)), for: .valueChanged)
+        wv.scrollView.refreshControl = refresh
         wv.navigationDelegate = self
         wv.uiDelegate = self
         if #available(iOS 16.4, *) { wv.isInspectable = false }
         observers = [
             wv.observe(\.url, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.sync(wv) } },
             wv.observe(\.title, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.sync(wv) } },
-            wv.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.progress = wv.estimatedProgress } },
-            wv.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.isLoading = wv.isLoading } },
+            wv.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.track(wv) } },
+            wv.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.track(wv) } },
             wv.observe(\.canGoBack, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.sync(wv) } },
             wv.observe(\.canGoForward, options: [.new]) { [weak self] wv, _ in Task { @MainActor in self?.sync(wv) } },
         ]
@@ -156,37 +248,88 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         return wv
     }
 
+    @objc private func pulled(_ sender: UIRefreshControl) {
+        sender.endRefreshing() // the bar at the bottom shows the progress
+        reload()
+    }
+
+    /// Loading progress. Only real changes are published: each one redraws the bar.
+    private func track(_ wv: WKWebView) {
+        guard wv === webView else { return } // a late report of a page that is closed or asleep
+        if progress != wv.estimatedProgress { progress = wv.estimatedProgress }
+        if isLoading != wv.isLoading { isLoading = wv.isLoading }
+    }
+
     private func sync(_ wv: WKWebView) {
+        guard wv === webView else { return }
         guard url != nil || wv.isLoading else { return } // on the start page
-        if loadError == nil, let u = wv.url { url = u } // keep showing the address that failed
-        title = wv.title ?? ""
-        canGoBack = true // back from the first page leads to the start page
-        canGoForward = wv.canGoForward
-        owner?.tabChanged(self)
+        var changed = false
+        if loadError == nil, let u = wv.url, u != url { url = u; changed = true } // keep showing the address that failed
+        // While a tab wakes up the page has no title yet: keep the one it had.
+        let name = wv.title ?? ""
+        if name != title, !name.isEmpty || !wv.isLoading { title = name; changed = true }
+        if !canGoBack { canGoBack = true } // back from the first page leads to the start page
+        if canGoForward != wv.canGoForward { canGoForward = wv.canGoForward }
+        if changed { owner?.tabChanged(self) }
     }
 }
 
 extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard let target = action.request.url else { return .cancel }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
+        preferences.preferredContentMode = desktop ? .desktop : .recommended
+        guard let target = action.request.url else { return (.cancel, preferences) }
         let scheme = target.scheme?.lowercased() ?? ""
         if ["http", "https", "about", "data", "blob"].contains(scheme) {
+            if action.shouldPerformDownload { return (.download, preferences) }
             if action.targetFrame?.isMainFrame == true { applyBlocker(for: target) }
-            return .allow
+            return (.allow, preferences)
         }
         // tel:, mailto:, App Store links … go to iOS.
         if action.navigationType == .linkActivated || action.targetFrame == nil {
             _ = await UIApplication.shared.open(target)
         }
-        return .cancel
+        return (.cancel, preferences)
+    }
+
+    /// Files the page cannot show, and those the server marks as a download, are saved.
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if !response.canShowMIMEType { return .download }
+        let how = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        return how.lowercased().hasPrefix("attachment") ? .download : .allow
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        startDownload(download)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        startDownload(download)
+    }
+
+    private func startDownload(_ download: WKDownload) {
+        owner?.app.downloads.start(download)
+        Task { [weak self] in // not while WebKit is still handing it over
+            guard let self, let wv = self.webView else { return }
+            if wv.backForwardList.currentItem != nil {
+                self.url = wv.url // the address bar shows the page again, not the file
+            } else if self.opener != nil {
+                self.owner?.close(self) // a window opened only for this file
+            } else {
+                self.showStart()
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if let u = webView.url { owner?.visited(u, title: webView.title ?? "") }
+        guard let u = webView.url else { return }
+        owner?.visited(u, title: webView.title ?? "", in: webView)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         loadError = nil
+        failedURL = nil
+        fallback = nil
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -202,7 +345,13 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
         // Cancelled (new navigation started) or handed to iOS / a download: not a failure.
         if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
         if e.domain == "WebKitErrorDomain" && (e.code == 102 || e.code == 204) { return }
+        // "Dr.Oetker" looks like an address but there is no such server: it was meant as a search.
         let failing = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? url
+        if let search = fallback, e.domain == NSURLErrorDomain, e.code == NSURLErrorCannotFindHost,
+           Omnibox.siteKey(failing) == Omnibox.siteKey(typed) {
+            load(search)
+            return
+        }
         failedURL = failing
         if let failing { url = failing }
         loadError = e.localizedDescription
@@ -255,15 +404,35 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// target=_blank links open in a new tab.
+    /// target=_blank links and `window.open` get a tab of their own that still knows the page it
+    /// came from. Logins ("Mit Google anmelden") need that to report back.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let u = action.request.url { owner?.openInNewTab(u) }
-        return nil
+        owner?.openWindow(from: self, configuration: configuration, target: action.request.url,
+                          scripted: action.navigationType != .linkActivated)
     }
 
+    /// The page closed its own window (end of a login).
+    func webViewDidClose(_ webView: WKWebView) { owner?.close(self) }
+
+    /// iOS ended the page's process, mostly for memory. Only the page in front comes back at
+    /// once, the others when they are needed: reloading all would run out of memory again.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.reload()
+        if owner?.active !== self {
+            sleep()
+        } else if UIApplication.shared.applicationState == .active {
+            // A page that crashes again right away would be reloaded forever.
+            let again = Date().timeIntervalSince(lastCrash) < 10
+            lastCrash = Date()
+            if again {
+                failedURL = url
+                loadError = "Die Seite ist mehrmals abgestürzt."
+            } else {
+                webView.reload()
+            }
+        } else {
+            crashed = true
+        }
     }
 }
 

@@ -19,8 +19,12 @@ struct SimpleApp: App {
         }
         .onChange(of: phase) { p in
             switch p {
-            case .active: app.sync.pokeFocus()
-            case .background: app.browser.saveSession()
+            case .active:
+                app.browser.becameActive()
+                app.sync.pokeFocus()
+            case .background:
+                app.browser.saveSession()
+                app.sync.flushInBackground()
             default: break
             }
         }

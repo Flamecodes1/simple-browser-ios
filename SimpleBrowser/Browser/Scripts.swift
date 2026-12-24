@@ -15,16 +15,15 @@ enum Scripts {
     """
 
     /// YouTube ad removal (copied from the PC's youtube.rs, runs only on youtube.com).
-    static var youtube: String {
+    /// Read once, not again for every tab.
+    static let youtube: String = {
         guard let url = Bundle.main.url(forResource: "youtube", withExtension: "js"),
               let s = try? String(contentsOf: url, encoding: .utf8) else { return "" }
         return s
-    }
+    }()
 
-    static var all: [WKUserScript] {
-        [
-            WKUserScript(source: privacy, injectionTime: .atDocumentStart, forMainFrameOnly: false),
-            WKUserScript(source: youtube, injectionTime: .atDocumentStart, forMainFrameOnly: false),
-        ]
-    }
+    @MainActor static let all: [WKUserScript] = [
+        WKUserScript(source: privacy, injectionTime: .atDocumentStart, forMainFrameOnly: false),
+        WKUserScript(source: youtube, injectionTime: .atDocumentStart, forMainFrameOnly: false),
+    ]
 }

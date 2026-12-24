@@ -7,6 +7,8 @@ final class AppModel: ObservableObject {
     let store: Store
     let sync: SyncService
     let blocker = ContentBlocker()
+    let downloads = DownloadCenter()
+    let icons: SiteIcons
     private(set) var browser: BrowserModel!
 
     @Published var look = "bunt"
@@ -14,11 +16,20 @@ final class AppModel: ObservableObject {
     @Published var searchEngine = "google"
     @Published var adblockEnabled = true
     @Published var historyEnabled = true
+    /// Suggestions of the search engine while typing (synced).
+    @Published var suggest = true
+    /// "Spruch des Tages" on the start page (synced).
+    @Published var quotes = false
+    /// Only on this iPhone, like on each PC: name, font of the greeting, snow in winter.
+    @Published var name = ""
+    @Published var greetFont = "serif"
+    @Published var winter = true
     @Published private(set) var bookmarks: [Bookmark] = []
     @Published private(set) var historyRevision = 0
 
     init(store: Store = .openDefault(), net: SyncTransport? = nil) {
         self.store = store
+        icons = SiteIcons(store: store)
         sync = net.map { SyncService(store: store, net: $0) } ?? SyncService(store: store)
         browser = BrowserModel(app: self, blocker: blocker)
         loadSettings()
@@ -44,13 +55,21 @@ final class AppModel: ObservableObject {
         searchEngine = store.setting("searchEngine") as? String ?? "google"
         adblockEnabled = store.setting("adblockEnabled") as? Bool ?? true
         historyEnabled = store.setting("historyEnabled") as? Bool ?? true
+        suggest = store.setting("suggest") as? Bool ?? true
+        quotes = store.setting("quotes") as? Bool ?? false
+        name = store.setting("name") as? String ?? ""
+        greetFont = store.setting("greetFont") as? String ?? "serif"
+        winter = store.setting("winter") as? Bool ?? true
     }
+
+    /// Settings that stay on this iPhone and need no sync round.
+    private static let localOnly: Set<String> = ["name", "greetFont", "winter"]
 
     func set(_ key: String, _ value: Any) {
         store.setSetting(key, value)
         loadSettings()
         if key == "adblockEnabled" { browser.refreshBlocker() }
-        sync.poke(after: 3)
+        if !Self.localOnly.contains(key) { sync.poke(after: 3) }
     }
 
     var colorScheme: ColorScheme? {
@@ -93,8 +112,11 @@ final class AppModel: ObservableObject {
 
     func clearHistory() {
         store.clearHistory()
+        icons.forgetAll()
         historyRevision += 1
         sync.poke(after: 1)
+        let db = store
+        Task.detached(priority: .utility) { db.compact() }
     }
 
     // MARK: blocker per site
@@ -113,6 +135,7 @@ final class AppModel: ObservableObject {
         if ch.contains(.settings) || ch.contains(.sites) { browser.refreshBlocker() }
         if ch.contains(.bookmarks) { reloadBookmarks() }
         if ch.contains(.history) { historyRevision += 1 }
+        if ch.contains(.icons) { icons.forgetAll() }
     }
 
     /// `simplebrowser://sync?k=…` (the QR code on the PC) or a normal web link.

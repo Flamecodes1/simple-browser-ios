@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 /// Runs Simple Sync in the background: a round 3 s after start, after local changes,
 /// when the app comes to the front and every 2 minutes while it is open.
@@ -25,6 +26,8 @@ final class SyncService: ObservableObject {
     private var wake: CheckedContinuation<Void, Never>?
     /// "Delete on the server" is running.
     private var forgetting = false
+    /// Keeps iOS from suspending the app before the last changes are sent.
+    private var background: UIBackgroundTaskIdentifier = .invalid
 
     static let idle: TimeInterval = 120
     static let focusGap: TimeInterval = 30
@@ -69,6 +72,22 @@ final class SyncService: ObservableObject {
         poke(after: 0.5)
     }
 
+    /// The app goes to the background: send what still waits now, or the PC would not see the
+    /// last tabs and bookmarks until the app is opened again.
+    func flushInBackground() {
+        guard keys != nil, due != nil || busy, background == .invalid else { return }
+        background = UIApplication.shared.beginBackgroundTask(withName: "simple-sync") { [weak self] in
+            MainActor.assumeIsolated { self?.endBackground() }
+        }
+        poke()
+    }
+
+    private func endBackground() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
+    }
+
     // MARK: worker
 
     private func run() async {
@@ -79,8 +98,9 @@ final class SyncService: ObservableObject {
             if at > Date() { await sleep(until: at); continue }
             due = nil
             busy = true
-            let result = await round(keys)
+            let (result, applied) = await round(keys)
             busy = false
+            defer { if due == nil { endBackground() } }
             lastRound = Date()
             guard self.keys?.space == keys.space else {
                 store.syncReset() // switched off or to another key meanwhile: drop what this round wrote
@@ -88,22 +108,27 @@ final class SyncService: ObservableObject {
             }
             if forgetting { continue } // disable() finishes the job
             switch result {
-            case .success(let report):
+            case .success:
                 lastOk = Date(); offline = false; error = nil
-                if !report.changes.isEmpty { onChange?(report.changes) }
-                refreshDevices()
             case .failure(.offline):
-                offline = true
+                // The newest round failed for the network: an older error is not the reason now.
+                offline = true; error = nil
             case .failure(let e):
                 offline = false; error = e.description
             }
+            // Also after a failed round: what it pulled before the failure is stored already and
+            // is not reported by the next round.
+            if !applied.isEmpty { onChange?(applied) }
+            refreshDevices()
         }
     }
 
     private func sleep(until: Date?) async {
         let timer: Task<Void, Never>? = until.map { at in
             Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(max(0, at.timeIntervalSinceNow) * 1e9))
+                // Cancelled = already woken by something else. Waking again would end the next
+                // wait at once, whose timer ends the one after that: the loop would spin.
+                do { try await Task.sleep(nanoseconds: UInt64(max(0, at.timeIntervalSinceNow) * 1e9)) } catch { return }
                 await self?.wakeUp()
             }
         }
@@ -117,22 +142,27 @@ final class SyncService: ObservableObject {
         SyncModel.Ctx(device: deviceId, deviceName: "iPhone", nowS: unixNow())
     }
 
-    private func round(_ keys: SyncKeys) async -> Result<SyncReport, NetError> {
-        let store = store, net = net, ctx = ctx()
+    /// One round, plus everything it changed locally, also when it failed (`SyncEngine.applied`).
+    private func round(_ keys: SyncKeys) async -> (Result<SyncReport, NetError>, SyncModel.Changes) {
+        let first = await attempt(keys)
+        guard case .failure(.unknown) = first.0 else { return first }
+        // Switched off ("delete on the server") while this round ran: don't re-create it.
+        guard !forgetting, self.keys?.space == keys.space else { return first }
+        // The space was deleted on another device: start fresh with the same key.
+        store.syncReset()
+        let again = await attempt(keys)
+        return (again.0, first.1.union(again.1))
+    }
+
+    private func attempt(_ keys: SyncKeys) async -> (Result<SyncReport, NetError>, SyncModel.Changes) {
+        let engine = SyncEngine(store: store, keys: keys, net: net, ctx: ctx(), nowMs: unixMs())
         do {
-            return .success(try await SyncEngine(store: store, keys: keys, net: net, ctx: ctx, nowMs: unixMs()).round())
-        } catch NetError.unknown {
-            // Switched off ("delete on the server") while this round ran: don't re-create it.
-            guard !forgetting, self.keys?.space == keys.space else { return .failure(.unknown) }
-            // The space was deleted on another device: start fresh with the same key.
-            store.syncReset()
-            do {
-                return .success(try await SyncEngine(store: store, keys: keys, net: net, ctx: ctx, nowMs: unixMs()).round())
-            } catch let e as NetError { return .failure(e) } catch { return .failure(.other("\(error)")) }
+            let report = try await engine.round()
+            return (.success(report), engine.applied)
         } catch let e as NetError {
-            return .failure(e)
+            return (.failure(e), engine.applied)
         } catch {
-            return .failure(.other("\(error)"))
+            return (.failure(.other("\(error)")), engine.applied)
         }
     }
 

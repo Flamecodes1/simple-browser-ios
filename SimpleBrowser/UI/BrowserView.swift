@@ -33,7 +33,7 @@ struct WebViewContainer: UIViewRepresentable {
 }
 
 enum Sheet: String, Identifiable {
-    case tabs, settings, history, bookmarks
+    case tabs, settings, history, bookmarks, downloads
     var id: String { rawValue }
 }
 
@@ -67,6 +67,9 @@ struct BrowserView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottom) {
+                DownloadNotice(center: app.downloads) { sheet = .downloads }
+            }
             if let tab = browser.active {
                 BottomBar(tab: tab, openSheet: { sheet = $0 })
             }
@@ -79,6 +82,7 @@ struct BrowserView: View {
                 case .settings: SettingsView(sync: sync, blocker: app.blocker)
                 case .history: HistoryView(close: { sheet = nil })
                 case .bookmarks: BookmarksView(close: { sheet = nil })
+                case .downloads: DownloadsView(center: app.downloads, close: { sheet = nil })
                 }
             }
             .environmentObject(app)
@@ -147,10 +151,18 @@ struct BottomBar: View {
     var openSheet: (Sheet) -> Void
     @Environment(\.palette) var p
     @State var text = ""
+    @StateObject var suggest = SuggestModel()
     @FocusState var editing: Bool
 
     var body: some View {
         VStack(spacing: 8) {
+            if editing, !suggest.items.isEmpty {
+                SuggestionList(model: suggest) { s in
+                    app.browser.open(s.url)
+                    editing = false
+                }
+                .padding(.top, 6)
+            }
             ZStack(alignment: .leading) {
                 Rectangle().fill(p.border).frame(height: 1)
                 if tab.isLoading {
@@ -217,6 +229,14 @@ struct BottomBar: View {
         .onChange(of: tab.url) { u in if !editing { text = Omnibox.display(u) } }
         .onChange(of: editing) { e in
             text = e ? (tab.url?.absoluteString ?? "") : Omnibox.display(tab.url)
+            guard e else { suggest.clear(); return }
+            // Everything selected: typing replaces the old address, like in other browsers.
+            DispatchQueue.main.async {
+                UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil)
+            }
+        }
+        .onChange(of: text) { t in
+            if editing, t != (tab.url?.absoluteString ?? "") { suggest.update(t, app: app) } else { suggest.clear() }
         }
     }
 
@@ -251,12 +271,19 @@ struct BottomBar: View {
                 if let u = tab.url {
                     ShareLink(item: u) { Label("Teilen", systemImage: "square.and.arrow.up") }
                 }
+                Button { tab.find() } label: { Label("Auf der Seite suchen", systemImage: "text.magnifyingglass") }
+                Button { tab.toggleDesktop() } label: {
+                    tab.desktop
+                        ? Label("Handy-Seite", systemImage: "iphone")
+                        : Label("Desktop-Seite", systemImage: "desktopcomputer")
+                }
                 Button { tab.goForward() } label: { Label("Vorwärts", systemImage: "chevron.right") }
                     .disabled(!tab.canGoForward)
             }
             Divider()
             Button { openSheet(.bookmarks) } label: { Label("Lesezeichen", systemImage: "book") }
             Button { openSheet(.history) } label: { Label("Verlauf", systemImage: "clock") }
+            Button { openSheet(.downloads) } label: { Label("Downloads", systemImage: "arrow.down.circle") }
             Button { openSheet(.settings) } label: { Label("Einstellungen", systemImage: "gearshape") }
         } label: {
             Image(systemName: "ellipsis.circle")

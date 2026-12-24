@@ -61,6 +61,12 @@ final class SyncEngine {
     let ctx: SyncModel.Ctx
     let nowMs: Int64
     private var clock: Int64 = 0
+    /// Everything remote items changed locally so far in this round. A round that fails later
+    /// (push timeout, "Speicher voll") has written these changes all the same, and its caller
+    /// still has to show them: the next round does not report them again.
+    private(set) var applied: SyncModel.Changes = []
+    /// Set in the round that joins the space: history row id before the pull.
+    private var joinMark: Int64?
 
     init(store: Store, keys: SyncKeys, net: SyncTransport, ctx: SyncModel.Ctx, nowMs: Int64) {
         self.store = store
@@ -79,7 +85,25 @@ final class SyncEngine {
     /// so a new device takes over what is already in the space.
     func round() async throws -> SyncReport {
         clock = store.metaInt("clock") ?? 0
-        let first = store.metaInt("last_rev") == nil
+        // Joining = no round has ever finished here. Not "no pull position": that is saved after
+        // every page (a join that failed halfway has one) and deleted by `syncRestartPull`.
+        let joining = store.metaGet("last_ok") == nil
+        var first = joining
+        // The mark of the first attempt stays until the join is through, so rows pulled by a
+        // failed attempt still count as pulled in this join.
+        if joining {
+            let mark = store.metaInt("join_mark") ?? SyncModel.historyMark(store)
+            store.metaSet("join_mark", String(mark))
+            joinMark = mark
+        }
+        // A build that syncs more settings than the one before must take over what the space
+        // holds for them before it detects local changes: otherwise its defaults count as fresh
+        // edits and overwrite the other devices' choice.
+        if !first, store.metaGet("model") != SyncModel.modelId {
+            forgetUnchangedSettings()
+            store.syncRestartPull()
+            first = true
+        }
         var report = SyncReport()
         if first {
             _ = try await net.open(space: keys.space, token: keys.token)
@@ -95,8 +119,19 @@ final class SyncEngine {
             detect()
         }
         store.metaSet("clock", String(clock))
+        store.metaSet("model", SyncModel.modelId)
         store.metaSet("last_ok", String(nowMs))
+        store.metaDel("join_mark")
         return report
+    }
+
+    /// Settings whose local value is still the one stored at the last sync are pulled again. A
+    /// setting edited since then has no matching hash and keeps its row, so it is not overwritten.
+    private func forgetUnchangedSettings() {
+        for st in SyncState.all(store, kind: SyncModel.set) where !st.dirty && !st.hash.isEmpty {
+            let local = SyncModel.localItem(store, ctx, SyncModel.Key(kind: st.kind, key: st.key))
+            if local.map(SyncModel.hash) == st.hash { SyncState.delete(store, st.kind, st.key) }
+        }
     }
 
     /// Marks changed local items dirty and writes tombstones for deleted bookmarks and sites.
@@ -125,7 +160,9 @@ final class SyncEngine {
             let page = try await net.pull(space: keys.space, token: keys.token, since: since, limit: 500)
             for item in page.items {
                 report.pulled += 1
-                report.changes.formUnion(accept(item))
+                let changes = accept(item)
+                report.changes.formUnion(changes)
+                applied.formUnion(changes)
             }
             since = max(since, page.rev)
             store.metaSet("last_rev", String(since))
@@ -155,7 +192,8 @@ final class SyncEngine {
         }
         if kind == SyncModel.tabs && key == ctx.device { return [] }
 
-        let ch = SyncModel.apply(store, ctx, kind: kind, key: key, del: del, data: data)
+        let ch = joinMark.map { SyncModel.applyJoining(store, ctx, kind: kind, key: key, del: del, data: data, mark: $0) }
+            ?? SyncModel.apply(store, ctx, kind: kind, key: key, del: del, data: data)
         let remoteHash = del ? "" : SyncModel.hash(data)
         let local = kind == SyncModel.tabs ? nil : SyncModel.localItem(store, ctx, SyncModel.Key(kind: kind, key: key))
         let localHash = local.map(SyncModel.hash) ?? (kind == SyncModel.tabs ? remoteHash : "")

@@ -38,6 +38,13 @@ struct SessionTab: Codable, Hashable {
     var title: String
 }
 
+/// A bookmark or visited page that matches what is being typed.
+struct LocalMatch: Hashable {
+    let url: String
+    let title: String
+    let bookmark: Bool
+}
+
 func unixNow() -> Int64 { Int64(Date().timeIntervalSince1970) }
 func unixMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
@@ -54,6 +61,7 @@ final class Store {
         CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, title TEXT NOT NULL, visited_at INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS history_visited ON history(visited_at DESC);
         CREATE TABLE IF NOT EXISTS site_adblock (host TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS site_icons (host TEXT PRIMARY KEY, png BLOB NOT NULL, fetched_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_state (kind TEXT NOT NULL, key TEXT NOT NULL, clock INTEGER NOT NULL,
             hash TEXT NOT NULL, dirty INTEGER NOT NULL DEFAULT 0, data TEXT, PRIMARY KEY (kind, key));
@@ -85,6 +93,11 @@ final class Store {
     func bookmarks() -> [Bookmark] {
         let rows = (try? db.query("SELECT url, title, created_at FROM bookmarks ORDER BY created_at ASC, url ASC")) ?? []
         return rows.map { Bookmark(url: $0[0].text ?? "", title: $0[1].text ?? "", created: $0[2].int ?? 0) }
+    }
+
+    func bookmark(_ url: String) -> Bookmark? {
+        (try? db.query("SELECT url, title, created_at FROM bookmarks WHERE url = ?", [.text(url)]))?.first
+            .map { Bookmark(url: $0[0].text ?? "", title: $0[1].text ?? "", created: $0[2].int ?? 0) }
     }
 
     func isBookmarked(_ url: String) -> Bool {
@@ -127,11 +140,67 @@ final class Store {
         return rows.map { Visit(id: $0[0].int ?? 0, url: $0[1].text ?? "", title: $0[2].text ?? "", at: $0[3].int ?? 0) }
     }
 
+    /// Visits whose address or title contains the text, newest first.
+    func history(matching text: String, limit: Int = 300) -> [Visit] {
+        let q = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if q.isEmpty { return history(limit: limit) }
+        // SQLite's lower() only folds ASCII ("Öffnungszeiten" would never match "öff").
+        return Array(history(limit: 20_000).lazy
+            .filter { $0.url.lowercased().contains(q) || $0.title.lowercased().contains(q) }
+            .prefix(limit))
+    }
+
     /// Deletes the whole history; Simple Sync deletes the same span on the other devices.
+    /// The site icons go along: they also tell which sites were visited.
     func clearHistory() {
         _ = try? db.run("DELETE FROM history")
+        clearSiteIcons()
         metaSet("history_cleared_at", String(unixNow()))
     }
+
+    /// Deleted pages leave the database file too (can take a moment: not on the main thread).
+    func compact() {
+        try? db.exec("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+    }
+
+    // MARK: suggestions while typing
+
+    /// Bookmarks first, then the most visited pages that contain the text (like the PC).
+    func suggestLocal(_ query: String, limit: Int) -> [LocalMatch] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return [] }
+        func hit(_ r: [SQLValue]) -> Bool {
+            (r[0].text ?? "").lowercased().contains(q) || (r[1].text ?? "").lowercased().contains(q)
+        }
+        var out: [LocalMatch] = []
+        for r in (try? db.query("SELECT url, title FROM bookmarks ORDER BY created_at DESC")) ?? [] where hit(r) {
+            out.append(LocalMatch(url: r[0].text ?? "", title: r[1].text ?? "", bookmark: true))
+            if out.count >= limit { return out }
+        }
+        let visited = (try? db.query("SELECT url, MAX(title), COUNT(*) AS n, MAX(visited_at) AS last FROM history GROUP BY url ORDER BY n DESC, last DESC LIMIT 5000")) ?? []
+        for r in visited where hit(r) {
+            let url = r[0].text ?? ""
+            if out.contains(where: { $0.url == url }) { continue }
+            out.append(LocalMatch(url: url, title: r[1].text ?? "", bookmark: false))
+            if out.count >= limit { break }
+        }
+        return out
+    }
+
+    // MARK: site icons (small PNGs per host)
+
+    func siteIcon(_ host: String) -> (png: Data, at: Int64)? {
+        guard let r = (try? db.query("SELECT png, fetched_at FROM site_icons WHERE host = ?", [.text(host)]))?.first,
+              let png = r[0].blob else { return nil }
+        return (png, r[1].int ?? 0)
+    }
+
+    func putSiteIcon(_ host: String, _ png: Data, at: Int64 = unixNow()) {
+        _ = try? db.run("INSERT INTO site_icons(host, png, fetched_at) VALUES (?, ?, ?) ON CONFLICT(host) DO UPDATE SET png = excluded.png, fetched_at = excluded.fetched_at",
+                        [.text(host), .blob(png), .int(at)])
+    }
+
+    func clearSiteIcons() { _ = try? db.run("DELETE FROM site_icons") }
 
     // MARK: blocker exceptions
 
@@ -176,6 +245,15 @@ final class Store {
     func metaSet(_ key: String, _ value: String) {
         _ = try? db.run("INSERT INTO sync_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                         [.text(key), .text(value)])
+    }
+
+    func metaDel(_ key: String) { _ = try? db.run("DELETE FROM sync_meta WHERE key = ?", [.text(key)]) }
+
+    /// Makes the next round pull the whole space again before it looks at local data: forgets
+    /// the pull position and the settings that were stored without being applied (a build that
+    /// did not know the key yet keeps them with an empty hash).
+    func syncRestartPull() {
+        try? db.exec("DELETE FROM sync_state WHERE kind = 'set' AND hash = ''; DELETE FROM sync_meta WHERE key = 'last_rev';")
     }
 
     /// Forgets everything about sync (turned off, or joining another space). Also forgets

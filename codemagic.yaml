@@ -64,22 +64,7 @@ workflows:
       - name: Tests (Simulator)
         script: |
           set -o pipefail
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, re, sys
-          d = json.load(sys.stdin)["devices"]
-          best = None
-          for rt, devs in d.items():
-              m = re.search(r"\.iOS-(\d+)-(\d+)$", rt)
-              if not m:
-                  continue
-              v = (int(m[1]), int(m[2]))
-              phones = [x for x in devs if x["name"].startswith("iPhone") and "Pro" in x["name"]] or [x for x in devs if x["name"].startswith("iPhone")]
-              if phones and (best is None or v > best[0]):
-                  best = (v, phones[0]["udid"])
-          print(best[1] if best else "")
-          ')
-          [ -n "$UDID" ] || { echo "Kein iPhone-Simulator gefunden"; xcrun simctl list runtimes; exit 1; }
-          xcrun simctl list devices | grep "$UDID"
+          UDID=$(python3 tools/simulator.py)
           mkdir -p screenshots
           export TEST_RUNNER_SCREENSHOT_DIR="$CM_BUILD_DIR/screenshots"
           export TEST_RUNNER_SIMPLE_LIVE=1

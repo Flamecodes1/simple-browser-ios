@@ -1,6 +1,6 @@
 # Simple Sync + Simple Browser fürs iPhone – Plan
 
-Stand: 13.12.2026. Status: **von Michi freigegeben** (12.12.2026), wird gebaut. GitHub Actions ist wegen einer Abrechnungssperre blockiert, gebaut wird über Codemagic (`codemagic.yaml`).
+Stand: 24.12.2026. Status: **von Michi freigegeben** (12.12.2026). 0.1.0 ist veröffentlicht (13.12.2026), 0.2.0 ist auf dem Zweig `version-0.2.0`. Beim Konto `Flamecodes1` laufen GitHub Actions nicht, siehe README „Für Entwickler“.
 
 Kurzfassung für Michi steht ganz unten („In einfachen Worten“).
 
