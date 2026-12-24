@@ -64,6 +64,7 @@ final class ScreenshotTests: XCTestCase {
         // example.com changes its wording now and then; any of its texts is enough.
         let text = NSPredicate(format: "label CONTAINS[c] 'domain' OR label CONTAINS[c] 'example'")
         let loaded = app.webViews.staticTexts.matching(text).firstMatch.waitForExistence(timeout: 30)
+        sleep(4) // the text is known before the page is drawn
         shot("03-page")
         XCTAssertTrue(loaded, "page loads")
 
