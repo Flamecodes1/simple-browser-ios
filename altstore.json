@@ -16,12 +16,21 @@
       "tintColor": "1C1B19",
       "category": "utilities",
       "screenshotURLs": [],
-      "version": "0.1.0",
-      "versionDate": "2026-12-13",
-      "versionDescription": "Erste Version.",
-      "downloadURL": "https://github.com/Flamecodes1/simple-browser-ios/releases/download/ios-v0.1.0/Simple.ipa",
-      "size": 2076511,
+      "version": "0.2.0",
+      "versionDate": "2026-12-25",
+      "versionDescription": "Neue Startseite mit Schnee, Begrüßung mit Namen und Spruch des Tages. Vorschläge in der Adressleiste. Downloads. Anmelde-Fenster bleiben mit ihrer Seite verbunden. Sparsamer mit dem Speicher. Sync auf dem Stand vom PC (0.6.3).",
+      "downloadURL": "https://github.com/Flamecodes1/simple-browser-ios/releases/download/ios-v0.2.0/Simple.ipa",
+      "size": 2414425,
       "versions": [
+        {
+          "version": "0.2.0",
+          "buildVersion": "2",
+          "date": "2026-12-25",
+          "localizedDescription": "Neue Startseite mit Schnee, Begrüßung mit Namen und Spruch des Tages. Vorschläge in der Adressleiste. Downloads. Anmelde-Fenster bleiben mit ihrer Seite verbunden. Sparsamer mit dem Speicher. Sync auf dem Stand vom PC (0.6.3).",
+          "downloadURL": "https://github.com/Flamecodes1/simple-browser-ios/releases/download/ios-v0.2.0/Simple.ipa",
+          "size": 2414425,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "0.1.0",
           "buildVersion": "1",
